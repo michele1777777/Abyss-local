@@ -2878,7 +2878,8 @@ static int glm_pack_generate(const Options& o) {
     //   qwen35 (Qwen3.8 / Ornith / Qwen3.8-27B / Ling / Inkling 2 - its drafter's context too, not with --parallel;
     //   Glm5Model::q35_slot_*: the snapshot and every attention cache's rows up to it): host RAM first (pinned; STRATA_GLM_SLOT_RAM_GB, default a quarter of the memory free at the first
     //   slot, at most 8 GB, and never below 8 GB of the machine's memory free), then files.
-    //   DeepSeek V4 / V4.1 and Hy4: none (the live snapshot only) - not tried, so no "not implemented" line a request.
+    //   DeepSeek V4.1 (Glm5Model::dsv41_slot_save / _load: its snapshot, the KV slots' rows, Engram's history): files.
+    //   DeepSeek V4 and Hy4: none (the live snapshot only) - not tried, so no "not implemented" line a request.
     // STRATA_GLM_SLOTS=<n> slots (default 4, qwen35 8; 0 off: one conversation in the model, as before), for
     // conversations of STRATA_GLM_SLOT_MIN tokens or more (1024), files in STRATA_GLM_SLOT_DIR (default <pack>/slots,
     // emptied at start), at most STRATA_GLM_SLOT_GB on disk (16) and never below 8 GB free.  Text only: a
@@ -2898,7 +2899,9 @@ static int glm_pack_generate(const Options& o) {
     std::string q35_slot_why;
     const bool q35_slot_ok = q35_path && model.q35_slot_supported(q35_slot_why);
     // (MemT: one conversation in the model - a kept conversation's KV belongs to the memory it was read with)
-    int slot_max = model.fast() && !model.geometry().dsv4() && !model.geometry().is_hy4() && (!q35_path || q35_slot_ok) &&
+    // (DeepSeek V4.1: Glm5Model::dsv41_slot_save / _load; V4 and Hy4 have none)
+    int slot_max = model.fast() && (!model.geometry().dsv4() || model.geometry().v41) && !model.geometry().is_hy4() &&
+                           (!q35_path || q35_slot_ok) &&
                            !model.geometry().memt &&
                            !strata::core::env_on("STRATA_GLM_NO_REUSE")
                        ? (int) env_num("STRATA_GLM_SLOTS", q35_path ? 8 : 4)

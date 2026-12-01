@@ -9454,6 +9454,19 @@ std::vector<std::pair<int64_t, int64_t>> slot_dsa_runs(const Glm5Geometry& g, bo
 }  // namespace
 
 uint64_t Glm5Model::slot_save(const std::string& path, std::string& err, std::string* mem) {
+    if (g_.dsv4() && g_.v41) {   // (dsv41_fast_path.cu: its own caches and Engram's history)
+        std::string local;
+        std::string& out = mem != nullptr ? *mem : local;
+        out.clear();
+        if (!dsv41_slot_save(out, err)) return 0;
+        if (mem != nullptr) return (uint64_t) out.size();
+        std::ofstream f(path, std::ios::binary | std::ios::trunc);
+        if (!f || !f.write(out.data(), (std::streamsize) out.size()) || !f.flush()) {
+            err = "writing " + path + " failed (disk full?)";
+            return 0;
+        }
+        return (uint64_t) out.size();
+    }
     if (g_.dsv4()) {
         err = "deepseek4: conversation slots are not implemented (the live snapshot is)";
         return 0;
@@ -9545,6 +9558,26 @@ uint64_t Glm5Model::slot_save(const std::string& path, std::string& err, std::st
 }
 
 bool Glm5Model::slot_load(const std::string& path, int64_t n_pos, std::string& err) {
+    if (g_.dsv4() && g_.v41) {
+        std::ifstream f(path, std::ios::binary | std::ios::ate);
+        if (!f) {
+            err = "cannot read " + path;
+            return false;
+        }
+        std::string bytes((size_t) f.tellg(), '\0');
+        f.seekg(0);
+        if (!f.read(&bytes[0], (std::streamsize) bytes.size())) {
+            err = "cannot read " + path;
+            return false;
+        }
+        if (!dsv41_slot_load(bytes, n_pos, err)) return false;
+        // the window rings and the pending rows from the snapshot into the live state, and the position
+        if (!snapshot_restore()) {
+            err = "the snapshot did not restore";
+            return false;
+        }
+        return true;
+    }
     if (g_.dsv4()) {
         err = "deepseek4: conversation slots are not implemented";
         return false;

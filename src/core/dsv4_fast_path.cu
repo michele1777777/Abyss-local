@@ -328,15 +328,36 @@ bool Glm5Model::fast_dsv4_attn(int il, int64_t p64, std::string& err) {
     return true;
 }
 
+size_t Glm5Model::dsv4_snap_bytes() const {
+    size_t total = 0;
+    for (const auto& r : dsv4_snap_runs()) total += r.second;
+    return total;
+}
+
 bool Glm5Model::dsv4_snap_copy(bool restore) {
     FastState* F = fast_;
+    const auto runs = dsv4_snap_runs();
+    size_t total = 0;
+    for (const auto& r : runs) total += r.second;
+    if (dsv4_snap_ == nullptr && cudaMalloc(&dsv4_snap_, total) != cudaSuccess) {
+        cudaGetLastError();
+        dsv4_snap_ = nullptr;
+        return false;
+    }
+    uint8_t* at = (uint8_t*) dsv4_snap_;
+    for (const auto& r : runs) {
+        cudaMemcpyAsync(restore ? r.first : at, restore ? at : r.first, r.second, cudaMemcpyDeviceToDevice, F->cs);
+        at += r.second;
+    }
+    return true;
+}
+
+std::vector<std::pair<void*, size_t>> Glm5Model::dsv4_snap_runs() const {
+    const FastState* F = fast_;
     const Glm5Geometry& g = g_;
     const size_t D = (size_t) g.head_dim;
-    struct Run {
-        void* p;
-        size_t bytes;
-    };
-    std::vector<Run> runs;
+    std::vector<std::pair<void*, size_t>> runs;
+    if (F == nullptr) return runs;
     if (g.v41) {
         // deepseek41: what later positions OVERWRITE - each layer's window ring and the four KV slots' pending even
         // row (ratio 2: a snapshot at an odd position holds half a pair).  The slots' compressed / index-key rows are
@@ -359,19 +380,7 @@ bool Glm5Model::dsv4_snap_copy(bool restore) {
             runs.push_back({Ly.ring_sc, (size_t) ds::ring_rows(128) * D * 4});
         }
     }
-    size_t total = 0;
-    for (const auto& r : runs) total += r.bytes;
-    if (dsv4_snap_ == nullptr && cudaMalloc(&dsv4_snap_, total) != cudaSuccess) {
-        cudaGetLastError();
-        dsv4_snap_ = nullptr;
-        return false;
-    }
-    uint8_t* at = (uint8_t*) dsv4_snap_;
-    for (const auto& r : runs) {
-        cudaMemcpyAsync(restore ? r.p : at, restore ? at : r.p, r.bytes, cudaMemcpyDeviceToDevice, F->cs);
-        at += r.bytes;
-    }
-    return true;
+    return runs;
 }
 
 bool Glm5Model::dsv4_head(std::string& err) {

@@ -1324,6 +1324,13 @@ public:
     // restores them, as glm5-next's DSA caches)
     void* dsv4_snap_ = nullptr;
     bool dsv4_snap_copy(bool restore);
+    std::vector<std::pair<void*, size_t>> dsv4_snap_runs() const;   // (live buffer, bytes) in dsv4_snap_'s order
+    size_t dsv4_snap_bytes() const;
+    // deepseek41's conversation slots (dsv41_fast_path.cu): the snapshot (dsv4_snap_), every KV slot's compressed and
+    // index-key rows of positions 0 .. n-1 and Engram's history up to n, appended to out / put back from bytes - the
+    // model is then as it was when the snapshot was taken (slot_save / slot_load call these; one GPU only)
+    bool dsv41_slot_save(std::string& out, std::string& err);
+    bool dsv41_slot_load(const std::string& bytes, int64_t n, std::string& err);
     // the prompt path's attention mixer over a sub-batch of tn tokens at positions p0.. (glm_prefill.cu)
     bool prefill_ds4_mixer(int il, int64_t p0, int tn, const uint16_t* x16, const float* xs, float* mixer,
                            bool skip_output, void* uni, std::string& err);

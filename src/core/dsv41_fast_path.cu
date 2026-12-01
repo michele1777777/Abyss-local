@@ -1425,4 +1425,180 @@ bool Glm5Model::dsv41_head(std::string& err) {
     return true;
 }
 
+// ---------------------------------------------------------------- conversation slots (deepseek41)
+// A conversation set aside (STRATA_GLM_SLOTS; with STRATA_GLM_SLOT_KEEP also across a restart: the server's
+// POST /models/unload, a context change, an update): the snapshot (dsv4_snap_: every layer's window ring and the KV
+// slots' pending rows), the rows of positions 0 .. n-1 every KV slot keeps - compressed latents and index keys, row
+// p / ratio, written once - and Engram's history up to n.  The rows past n hold another conversation's or nothing:
+// as after a live snapshot_restore, a row is written before any position reads it.  The file: a header (magic,
+// version, positions, layer range, head and index-key widths, the snapshot's bytes, Engram's history or not, each
+// KV slot's ratio and rows), then the snapshot, each slot's compressed then index-key rows, the history.
+namespace {
+constexpr uint64_t kV41SlotMagic = 0x533134444159414Dull;   // "MAYAD41S"
+constexpr uint32_t kV41SlotVersion = 1;
+
+struct V41SlotHeader {
+    uint64_t magic = kV41SlotMagic;
+    uint32_t version = kV41SlotVersion;
+    int32_t has_hist = 0;
+    int64_t n = 0;
+    int32_t l0 = 0, l1 = 0;
+    int64_t head_dim = 0, idx_key = 0;
+    uint64_t snap_bytes = 0;
+    int32_t ratio[4] = {0, 0, 0, 0};
+    int64_t rows[4] = {0, 0, 0, 0};
+};
+static_assert(sizeof(V41SlotHeader) == 104, "the slot header has no padding (it is compared with memcmp)");
+}  // namespace
+
+namespace {
+// what a slot of n positions holds on this model (the header's every field but the magic and version)
+// (comp / idx: each KV slot's caches, null when the model has no such slot)
+bool v41_slot_layout(const Glm5Geometry& g, uint16_t* const* comp, uint16_t* const* idx, int l0, int l1, bool hist,
+                     size_t snap_bytes, int64_t n, V41SlotHeader& h) {
+    h.n = n;
+    h.l0 = l0;
+    h.l1 = l1;
+    h.head_dim = g.head_dim;
+    h.idx_key = g.idx_key;
+    h.snap_bytes = snap_bytes;
+    h.has_hist = hist ? 1 : 0;
+    for (int il = 0; il < g.n_layers; ++il)
+        if (g.kv_src[(size_t) il]) {
+            const int s = g.kv_slot[(size_t) il];
+            if (s < 0 || s > 3) return false;
+            h.ratio[s] = g.ratio(il);
+        }
+    for (int s = 0; s < 4; ++s) {
+        if (comp[s] == nullptr || idx[s] == nullptr || h.ratio[s] <= 0) {
+            h.ratio[s] = 0;
+            h.rows[s] = 0;
+            continue;
+        }
+        h.rows[s] = (n + h.ratio[s] - 1) / h.ratio[s];   // (position p's row is p / ratio)
+    }
+    return true;
+}
+}  // namespace
+
+bool Glm5Model::dsv41_slot_save(std::string& out, std::string& err) {
+    FastState* F = fast_;
+    if (!g_.v41 || F == nullptr) {
+        err = "deepseek41: no fast path";
+        return false;
+    }
+    if (split_next_ != nullptr || next_port_ != nullptr) {
+        err = "deepseek41: conversation slots of a model split across GPUs are not implemented";
+        return false;
+    }
+    if (snap_pos_ <= 0 || dsv4_snap_ == nullptr) {
+        err = "no snapshot to save";
+        return false;
+    }
+    auto* E = (V41Engram*) v41_eng_;
+    const int64_t n = snap_pos_;
+    if (n > max_ctx_ || (E != nullptr && (size_t) n > E->hist.size())) {
+        err = "deepseek41: the snapshot is past the context";
+        return false;
+    }
+    V41SlotHeader h;
+    if (!v41_slot_layout(g_, F->v41_comp, F->v41_idx, l0_, l1_, E != nullptr, dsv4_snap_bytes(), n, h)) {
+        err = "deepseek41: more than 4 KV sources";
+        return false;
+    }
+    const size_t D = (size_t) g_.head_dim, K = (size_t) g_.idx_key;
+    size_t total = sizeof(h) + h.snap_bytes + (E != nullptr ? (size_t) n * 4 : 0);
+    for (int s = 0; s < 4; ++s) total += (size_t) h.rows[s] * (D + K) * 2;
+    out.reserve(out.size() + total);
+    out.append((const char*) &h, sizeof(h));
+    cudaSetDevice(dev_);
+    cudaStreamSynchronize(F->cs);
+    const auto down = [&](const void* src, size_t bytes) {
+        const size_t at = out.size();
+        out.resize(at + bytes);
+        if (bytes > 0 && cudaMemcpy(&out[at], src, bytes, cudaMemcpyDeviceToHost) != cudaSuccess) {
+            cudaGetLastError();
+            return false;
+        }
+        return true;
+    };
+    bool ok = down(dsv4_snap_, h.snap_bytes);
+    for (int s = 0; s < 4 && ok; ++s)
+        if (h.rows[s] > 0)
+            ok = down(F->v41_comp[s], (size_t) h.rows[s] * D * 2) && down(F->v41_idx[s], (size_t) h.rows[s] * K * 2);
+    if (!ok) {
+        err = "the state did not copy back";
+        return false;
+    }
+    if (E != nullptr) out.append((const char*) E->hist.data(), (size_t) n * 4);
+    return true;
+}
+
+bool Glm5Model::dsv41_slot_load(const std::string& bytes, int64_t n_pos, std::string& err) {
+    FastState* F = fast_;
+    if (!g_.v41 || F == nullptr) {
+        err = "deepseek41: no fast path";
+        return false;
+    }
+    if (split_next_ != nullptr || next_port_ != nullptr) {
+        err = "deepseek41: conversation slots of a model split across GPUs are not implemented";
+        return false;
+    }
+    auto* E = (V41Engram*) v41_eng_;
+    V41SlotHeader f;
+    if (bytes.size() < sizeof(f)) {
+        err = "not a slot of this model";
+        return false;
+    }
+    std::memcpy(&f, bytes.data(), sizeof(f));
+    if (f.magic != kV41SlotMagic || f.version != kV41SlotVersion || f.n != n_pos || f.n <= 0 || f.n > max_ctx_ ||
+        (E != nullptr && (size_t) f.n > E->hist.size())) {
+        err = "not a slot of this model";
+        return false;
+    }
+    V41SlotHeader h;
+    if (!v41_slot_layout(g_, F->v41_comp, F->v41_idx, l0_, l1_, E != nullptr, dsv4_snap_bytes(), f.n, h) ||
+        std::memcmp(&f, &h, sizeof(h)) != 0) {
+        err = "the slot's layout differs from this model's";
+        return false;
+    }
+    const size_t D = (size_t) g_.head_dim, K = (size_t) g_.idx_key;
+    size_t total = sizeof(h) + h.snap_bytes + (E != nullptr ? (size_t) h.n * 4 : 0);
+    for (int s = 0; s < 4; ++s) total += (size_t) h.rows[s] * (D + K) * 2;
+    if (bytes.size() != total) {
+        err = "the slot's size differs from its layout (cut short?)";
+        return false;
+    }
+    cudaSetDevice(dev_);
+    cudaStreamSynchronize(F->cs);
+    if (dsv4_snap_ == nullptr && cudaMalloc(&dsv4_snap_, h.snap_bytes) != cudaSuccess) {
+        cudaGetLastError();
+        dsv4_snap_ = nullptr;
+        err = "the snapshot did not allocate";
+        return false;
+    }
+    size_t at = sizeof(h);
+    const auto up = [&](void* dst, size_t n) {
+        const bool ok = n == 0 || cudaMemcpy(dst, bytes.data() + at, n, cudaMemcpyHostToDevice) == cudaSuccess;
+        if (!ok) cudaGetLastError();
+        at += n;
+        return ok;
+    };
+    bool ok = up(dsv4_snap_, h.snap_bytes);
+    for (int s = 0; s < 4 && ok; ++s)
+        if (h.rows[s] > 0)
+            ok = up(F->v41_comp[s], (size_t) h.rows[s] * D * 2) && up(F->v41_idx[s], (size_t) h.rows[s] * K * 2);
+    if (!ok) {
+        snap_pos_ = -1;   // (the caches are part this slot's, part the last conversation's: no snapshot is valid)
+        err = "the slot did not read back";
+        return false;
+    }
+    if (E != nullptr) {
+        std::memcpy(E->hist.data(), bytes.data() + at, (size_t) h.n * 4);
+        std::fill(E->hist.begin() + h.n, E->hist.end(), kEngDead);
+    }
+    snap_pos_ = h.n;   // (slot_load then calls snapshot_restore: the window rings and the position)
+    return true;
+}
+
 }  // namespace strata::core
