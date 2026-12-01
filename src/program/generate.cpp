@@ -4749,8 +4749,9 @@ static int glm_pack_generate(const Options& o) {
                 std::fflush(stdout);
                 continue;
             }
+            const char* raw = getenv("STRATA_GLM_LOGPOS_RAW");
             if (!logpos.open(getenv("STRATA_GLM_LOGPOS"), getenv("STRATA_GLM_LOGPOS_TOPK"),
-                             (size_t) n_vocab, why)) {
+                             (size_t) n_vocab, why, raw && std::strcmp(raw, "1") == 0)) {
                 std::printf("ERR %s\n", why.c_str()); std::fflush(stdout); continue;
             }
             snap_tokens.clear(); lp_ctx.clear();

@@ -62,5 +62,22 @@ int main() {
     strata::program::LogposWriter duplicate;
     assert(!duplicate.open(path.c_str(), "2", 3, err));
     assert(!writer.write(1, 0, {std::numeric_limits<float>::infinity(), 0.f, 0.f}, err));
+    const std::string raw_path = path + ".f32";
+    const std::vector<float> raw_row{0.f, -0.f, 1.25f};
+    {
+        strata::program::LogposWriter raw;
+        assert(!raw.open(raw_path.c_str(), "2", 3, err, true));
+        assert(raw.open(raw_path.c_str(), nullptr, 3, err, true));
+        assert(!raw.write(0, 0, {1, 2, 3, 4}, err));
+        assert(raw.write(0, 1, raw_row, err));
+        assert(raw.flush(err));
+    }
+    std::ifstream binary(raw_path, std::ios::binary);
+    std::vector<float> back(raw_row.size());
+    assert(binary.read(reinterpret_cast<char*>(back.data()), back.size() * sizeof(float)));
+    assert(binary.peek() == std::char_traits<char>::eof());
+    assert(std::memcmp(raw_row.data(), back.data(), raw_row.size() * sizeof(float)) == 0);
+    binary.close();
+    std::remove(raw_path.c_str());
     return 0;
 }

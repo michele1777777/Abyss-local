@@ -30,14 +30,16 @@ inline bool logpos_cancelled(const std::atomic<bool>& stop, const std::atomic<bo
 class LogposWriter {
     std::FILE* file_ = nullptr;
     size_t topk_ = 64;
+    size_t raw_vocab_ = 0;
 public:
     ~LogposWriter() { if (file_) std::fclose(file_); }
     LogposWriter() = default;
     LogposWriter(const LogposWriter&) = delete;
     LogposWriter& operator=(const LogposWriter&) = delete;
-    bool open(const char* path, const char* topk, size_t vocab, std::string& err) {
+    bool open(const char* path, const char* topk, size_t vocab, std::string& err, bool raw = false) {
         if (file_) return true;
         if (!path || !*path) { err = "LOGPOS requires STRATA_GLM_LOGPOS"; return false; }
+        if (raw && (!vocab || topk)) { err = "raw LOGPOS requires a vocabulary and no top-k"; return false; }
         if (topk) {
             char* end = nullptr;
             errno = 0;
@@ -48,7 +50,8 @@ public:
             topk_ = (size_t) k;
         } else topk_ = std::min<size_t>(64, vocab);
         // Never truncate a previous output. One file per engine process.
-        file_ = std::fopen(path, "wx");
+        file_ = std::fopen(path, raw ? "wbx" : "wx");
+        raw_vocab_ = raw ? vocab : 0;
         if (!file_) { err = std::string("LOGPOS open: ") + std::strerror(errno); return false; }
         return true;
     }
@@ -58,6 +61,13 @@ public:
         }
         for (float x : logits) if (!std::isfinite(x)) {
             err = "LOGPOS nonfinite logits"; return false;
+        }
+        // Native FP32, one complete vocabulary row per position for exact A/B comparisons.
+        if (raw_vocab_) {
+            if (logits.size() != raw_vocab_ || std::fwrite(logits.data(), sizeof(float), raw_vocab_, file_) != raw_vocab_) {
+                err = "LOGPOS raw row size or write error"; return false;
+            }
+            return true;
         }
         std::vector<int> ids(logits.size());
         std::iota(ids.begin(), ids.end(), 0);
