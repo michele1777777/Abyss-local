@@ -33,6 +33,8 @@ import math
 import os
 import queue
 import re
+import select
+import socket
 import struct
 import subprocess
 import sys
@@ -59,7 +61,7 @@ from serve.frontend import (CALL_START, V41_IMAGE, V41_IMAGE_SENTINEL, ChatTempl
                             openai_to_messages,
                             v41_images_as_text)
 from serve.mcp import McpCancelled, hub_from_config  # noqa: E402
-from serve import lang_ban  # noqa: E402
+from serve import lang_ban, laya  # noqa: E402
 from serve.update import Updater  # noqa: E402
 
 try:                        # Project Maya's release (the dashboard's About; the engine's INFO carries none)
@@ -2123,6 +2125,7 @@ class Service:
         self.stopping = False            # the server is ending: a request still queued is refused, not started
         self.quit = threading.Event()    # POST /api/shutdown: main() ends the server (cut_in_flight, then the engine)
         self.quit_force = False          # ... killing the engine instead of asking it to end
+        self.laya_worker = None
         self.allow_shutdown = True       # the run config's "allow_shutdown": false turns POST /api/shutdown off
         self.embeddings = threading.local()           # the current request's image embeddings file (GENI)
         self.api_key = ""                              # when set, /v1/* needs it (Bearer or x-api-key)
@@ -4665,6 +4668,9 @@ def make_handler(svc: Service):
                 req = json.loads(self._body() or b"{}")
                 if not isinstance(req, dict):
                     raise ValueError("the request body must be a JSON object")
+                if path == "/v1/laya/compact":
+                    self._laya(req)
+                    return
                 if path == "/api/tokens":                    # the context meter: a prompt's size, nothing run
                     self._json(200, svc.count_tokens(req))
                     return
@@ -4761,6 +4767,46 @@ def make_handler(svc: Service):
                 self._json(403, {"error": {"message": f"{what} only from Abyss's own page"}})
                 return False
             return True
+
+        def _laya(self, req):
+            if not svc.laya_worker:
+                self._json(503, {"error": {"message": "no Laya worker configured"}})
+                return
+            laya.validate(req)
+
+            def cancelled():
+                if svc.stopping:
+                    return True
+                sock = self.connection
+                return bool(select.select([sock], [], [], 0)[0]) and not sock.recv(1, socket.MSG_PEEK)
+
+            def record(obj):
+                self.wfile.write(json.dumps(obj, ensure_ascii=False).encode() + b"\n")
+                self.wfile.flush()
+
+            with svc.fifo:
+                if cancelled():
+                    return
+                if not svc.engine.alive() or not int(svc.engine.info.get("vision_lend") or 0):
+                    self._json(503, {"error": {"message": "engine has no GPU memory to lend to Laya"}})
+                    return
+                self.send_response(200)
+                self.send_header("Content-Type", "application/x-ndjson")
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("Connection", "close")
+                self.close_connection = True
+                self.end_headers()
+                self.answer_started = True
+                try:
+                    result = laya.compact(svc.engine, svc.laya_worker, req, svc.laya_env,
+                                          lambda name: record({"phase": name}), cancelled)
+                    reply = {"result": result}
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+                    return
+                except Exception as exc:
+                    reply = {"error": str(exc)}
+            # A slow client reading the result must not retain the inference gate.
+            record(reply)
 
         def _context(self):
             # It reloads the model for every client, so only the app's own page may ask for it
@@ -5304,6 +5350,13 @@ def main() -> int:
                 engine_env = dict(env, STRATA_GLM_VISION_LEND_MB=str((fp[1] >> 20) + 1))
                 print(f"[abyss] images: the vision encoder needs {fp[1] / 2**30:.2f} GB on this GPU at up to {fp[0]} "
                       "image tokens", flush=True)
+        if cfg.get("laya_worker"):
+            worker = Path(cfg["laya_worker"]).expanduser()
+            if not sys.platform.startswith("linux") or not worker.is_absolute() or not worker.is_file() or not os.access(worker, os.X_OK):
+                ap.error("laya_worker requires Linux and an absolute path to the executable single-use worker")
+            # Image encoding and Laya run at separate request boundaries and borrow the same pool tail.
+            lend_mb = max(2048, int(engine_env.get("STRATA_GLM_VISION_LEND_MB", 0)))
+            engine_env = dict(engine_env, STRATA_GLM_VISION_LEND_MB=str(lend_mb))
         if vcfg and not on_demand:
             print("loading the vision encoder ...", flush=True)
             vision = Vision(vcfg, log=vlog, env=venv)
@@ -5351,6 +5404,13 @@ def main() -> int:
     svc.think_budget = int(cfg.get("thinking_budget", 32768) or 0) if svc.think_end_id is not None else 0
     if svc.think_budget:
         print(f"[abyss] thinking budget: {svc.think_budget} tokens (then the answer)", flush=True)
+    if a.engine == "strata" and cfg.get("laya_worker"):
+        svc.laya_worker = str(worker)
+        # Match the first engine GPU, while letting the worker load its own Torch/CUDA libraries.
+        svc.laya_env = dict(os.environ)
+        for key in ("CUDA_DEVICE_ORDER", "CUDA_VISIBLE_DEVICES", "HIP_VISIBLE_DEVICES"):
+            if key in engine_env:
+                svc.laya_env[key] = engine_env[key]
     svc.api_key = a.api_key or cfg.get("api_key", "")
     svc.allow_shutdown = cfg.get("allow_shutdown", True) is not False
     svc.gpu_index = (gpu_list(cfg) or [0])[0]           # the Monitor reads the card the engine runs on (issue #51)
