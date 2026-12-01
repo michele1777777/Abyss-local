@@ -4,7 +4,8 @@
     python -m serve.server --engine strata --config strata.json --port 8080   (the real engine, resident)
 
 Endpoints: POST /v1/chat/completions (OpenAI, stream and non-stream), POST /v1/messages (Anthropic, stream and
-non-stream), GET /v1/models, GET /models, GET /props, GET /slots, GET /health, GET /mcp. One sequence at a time behind a FIFO (plan: one resident sequence).
+non-stream), GET /v1/models, GET /models, POST /models/unload and /models/load (llama-server's router API), GET /props,
+GET /slots, GET /health, GET /mcp. One sequence at a time behind a FIFO (plan: one resident sequence).
 Tools from MCP servers (serve/mcp.py, `"mcp_servers"` in the config or --mcp-config) are offered only to requests that
 ask for them with `"strata_mcp": true` - the web app does; other clients see exactly the API they always saw.
 Images (optional, when the config has a "vision" entry): OpenAI image_url parts and Anthropic image blocks (base64
@@ -213,6 +214,11 @@ def fit_floor(context: int) -> int:
 
 class EngineDied(RuntimeError):
     """The engine process ended in the middle of a request (issue #27: on Linux, the out-of-memory killer)."""
+
+
+class ModelUnloaded(EngineDied):
+    """A request while the model is unloaded on purpose (POST /models/unload): HTTP 503, and the engine is not started
+    again by the request - another program has the GPU until POST /models/load."""
 
 
 class EngineError(ValueError):
@@ -955,11 +961,10 @@ class StrataEngine:
         except subprocess.TimeoutExpired:
             return None
 
-    def restart(self):
-        """Start the engine again (the same command; set_context may have changed it): after it died, or for a new
-        context.  An engine still running is asked to QUIT first (close(): with STRATA_GLM_SLOT_KEEP it writes the
-        conversation it holds) and killed only if it does not end in time - a plain kill lost that conversation on
-        every context change.  The new process has its own line queue."""
+    def unload(self):
+        """End the engine and wait until its GPU memory is free (POST /models/unload; restart() starts it again).  An
+        engine still running is asked to QUIT first (close(): with STRATA_GLM_SLOT_KEEP it writes the conversation it
+        holds) and killed only if it does not end in time."""
         if self.alive():
             self.close()
         try:
@@ -968,6 +973,13 @@ class StrataEngine:
         except (OSError, subprocess.TimeoutExpired):
             pass
         wait_gpu_release(self.proc.pid)
+        self.ended = True
+
+    def restart(self):
+        """Start the engine again (the same command; set_context may have changed it): after it died, after
+        unload(), or for a new context - unload() first, so a plain kill does not lose a kept conversation on every
+        context change.  The new process has its own line queue."""
+        self.unload()
         info = dict(self.info)
         self.ended = False
         self.__init__(*self.spawn)
@@ -2146,6 +2158,7 @@ class Service:
         self.label = {"display_name": None, "quant": None, "config": None, "backend": None}
         self.trained_context = None                      # what the model was trained for (its GGUF): the slider's top
         self.reload = None                               # a context change: {state, from, to, started, error}
+        self.unloaded = False                            # POST /models/unload: the engine ended until /models/load
         self.updater = Updater(MAYA_VERSION)             # About > Updates: a newer release, and updating to it
         # The ids that end an answer server-side.  A string that is not a special token in this vocabulary
         # (GLM-5.3 has no <|im_end|>) encodes to its TEXT pieces, whose ids occur inside ordinary answers -
@@ -2327,6 +2340,8 @@ class Service:
         """Reload the engine with an n-token context (the dashboard's Context size), on a thread: after the request in
         flight; new requests get a 503 meanwhile.  A start that fails (the context does not fit) puts the old one back;
         a good one is saved into the run config, so the next start keeps it."""
+        if self.unloaded:
+            raise ValueError("the model is unloaded (POST /models/load loads it again)")
         lim = self.context_limits()
         if not lim["min"] <= n <= lim["max"]:
             raise ValueError(f"the context must be between {lim['min']} and {lim['max']} tokens")
@@ -2338,6 +2353,37 @@ class Service:
             reload = dict(self.reload)
         threading.Thread(target=self._reload, args=(reload["from"], n), daemon=True).start()
         return reload
+
+    def unload_model(self) -> bool:
+        """POST /models/unload (llama-server's router API; game-anything's `studio gpu` lends the GPU to a game or a
+        generator with it): after the request in flight the engine ends and its GPU memory is given back.  Until
+        load_model() requests get a 503 and do not start the engine.  -> False if it was unloaded already."""
+        with self.fifo:                                  # the request in flight finishes first
+            if self.unloaded:
+                return False
+            if self.vision is not None and self.vision.owed:   # memory an encode borrowed goes back to the engine
+                self.vision.settle()
+            print("[abyss] unloading the model (POST /models/unload): requests get a 503 until POST /models/load",
+                  flush=True)
+            if hasattr(self.engine, "unload"):
+                self.engine.unload()
+            self.unloaded = True
+            print("[abyss] the model is unloaded and its GPU memory is free", flush=True)
+            return True
+
+    def load_model(self) -> bool:
+        """POST /models/load: start the engine again after unload_model() (or after it died); the answer comes once it
+        is READY.  -> False if it was loaded and running already."""
+        with self.fifo:
+            alive = not hasattr(self.engine, "alive") or self.engine.alive()
+            if not self.unloaded and alive:
+                return False
+            print("[abyss] loading the model (POST /models/load) ...", flush=True)
+            if hasattr(self.engine, "restart"):
+                self.engine.restart()
+            self.unloaded = False
+            print("[abyss] the model is loaded again", flush=True)
+            return True
 
     def _restart_with(self, n: int):
         if hasattr(self.engine, "set_context"):     # (restart() ends the running engine with QUIT first)
@@ -2547,6 +2593,7 @@ class Service:
                 # which server this is (Strata answers "strata"): Abyss and Maya share this
                 # /health and llama.cpp's /props, so a client tells them apart by this field
                 "service": "abyss", "config": self.label.get("config"),
+                "model_loaded": not self.unloaded,     # False after POST /models/unload, until /models/load
                 # a reload's engine start, as the first start's (loading_handler)
                 "load": load_progress() if reloading else None}
 
@@ -3141,6 +3188,9 @@ class Service:
                     self.status["queued"] -= 1
                 if self.stopping:
                     raise ValueError("the server is stopping: send the request again once the model is back")
+                if self.unloaded:                       # (it waited in the queue while the model was unloaded)
+                    raise ModelUnloaded("the model is unloaded: another program is using the GPU "
+                                        "(POST /models/load loads it again)")
                 if self.vision is not None and self.vision.owed:   # memory an encode borrowed, not back yet
                     self.vision.settle()
                 if hasattr(self.engine, "alive") and not self.engine.alive():
@@ -4616,11 +4666,13 @@ def make_handler(svc: Service):
             elif path in ("/v1/models", "/models"):
                 if self._authorized():
                     loaded = not hasattr(svc.engine, "alive") or svc.engine.alive()
-                    model = {"id": svc.model, "object": "model", "status": {"value": "loaded"},
+                    # unloaded on purpose: listed as llama-server's router lists it (an engine that died: no model)
+                    model = {"id": svc.model, "object": "model",
+                             "status": {"value": "unloaded" if svc.unloaded else "loaded"},
                              "meta": {"n_ctx": svc.engine.max_context},
                              "architecture": {"input_modalities": ["text", "image"] if svc.vision is not None else ["text"],
                                               "output_modalities": ["text"]}}
-                    self._json(200, {"object": "list", "data": [model] if loaded else []})
+                    self._json(200, {"object": "list", "data": [model] if loaded or svc.unloaded else []})
             elif path == "/props":
                 if self._authorized():
                     self._props()
@@ -4665,6 +4717,9 @@ def make_handler(svc: Service):
                 if path == "/api/shutdown":
                     self._shutdown()
                     return
+                if path in ("/models/unload", "/models/load"):
+                    self._model_control(path.rsplit("/", 1)[1])
+                    return
                 req = json.loads(self._body() or b"{}")
                 if not isinstance(req, dict):
                     raise ValueError("the request body must be a JSON object")
@@ -4677,9 +4732,13 @@ def make_handler(svc: Service):
                 if path == "/v1/messages/count_tokens":      # Anthropic's token count (Claude Code's /context)
                     self._json(200, svc.count_anthropic(req))
                     return
-                if path in ("/v1/chat/completions", "/v1/messages") and (svc.reloading() or svc.updater.busy()):
-                    # a context change is reloading the model, or Maya is updating: say so, and when to try again
+                if path in ("/v1/chat/completions", "/v1/messages") and (svc.reloading() or svc.updater.busy()
+                                                                         or svc.unloaded):
+                    # a context change is reloading the model, Maya is updating, or another program has the GPU (POST
+                    # /models/unload): say so, and when to try again
                     why = ("Abyss is updating and starts again in a few minutes" if svc.updater.busy() else
+                           "the model is unloaded: another program is using the GPU (POST /models/load loads it "
+                           "again); try again later" if svc.unloaded else
                            "the model is reloading with a new context size; try again in a minute")
                     body = json.dumps({"error": {"type": "overloaded_error", "message": why}}).encode()
                     self.send_response(503)
@@ -4711,6 +4770,8 @@ def make_handler(svc: Service):
                 self._json(400, e.body(anthropic=path in ("/v1/messages", "/v1/messages/count_tokens")))
             except ValueError as e:
                 self._json(400, {"error": {"type": "invalid_request_error", "message": str(e)}})
+            except ModelUnloaded as e:                       # before the answer started (not streamed)
+                self._json(503, {"error": {"type": "overloaded_error", "message": str(e)}})
             except EngineDied as e:                          # before the answer started (not streamed)
                 self._json(503, {"error": {"type": "server_error", "message": f"{e}; the next request restarts it"}})
             except (KeyError, TypeError, AttributeError, IndexError) as e:
@@ -4833,6 +4894,38 @@ def make_handler(svc: Service):
                 self._json(400, {"error": {"type": "invalid_request_error", "message": str(e)}})
                 return
             self._json(202, {"update": state})
+
+        def _model_control(self, action: str):
+            # POST /models/unload | /models/load {"model": name}: llama-server's router API, so a client that lends the
+            # GPU (game-anything's `studio gpu`) frees it and takes it back.  It stops the model for every client: like
+            # /api/shutdown, only with an API key (do_POST checked it) or from this PC, and from no foreign page.
+            body = self._body()
+            if not svc.api_key and not is_loopback(self.client_address[0]):
+                self._json(403, {"error": {"type": "permission_error",
+                                           "message": "without an API key the model can only be unloaded or loaded "
+                                                      "from this PC"}})
+                return
+            if not self._own_page(f"the model can be {action}ed"):
+                return
+            try:
+                req = json.loads(body or b"{}")
+            except ValueError:
+                req = None
+            if not isinstance(req, dict):
+                self._json(400, {"error": {"type": "invalid_request_error", "message": 'send {"model": "<id>"}'}})
+                return
+            name = req.get("model")
+            if name not in (None, "", svc.model):
+                self._json(404, {"error": {"type": "not_found_error", "message": f"model not found: {name}"}})
+                return
+            try:
+                changed = svc.unload_model() if action == "unload" else svc.load_model()
+            except Exception as e:  # noqa: BLE001 - a start that failed: say why (the log has the rest)
+                traceback.print_exc()
+                self._json(500, {"error": {"type": "server_error", "message": f"{action} failed: {e}"}})
+                return
+            self._json(200, {"success": True, "model": svc.model, "changed": changed,
+                             "status": "unloaded" if svc.unloaded else "loaded"})
 
         def _shutdown(self):
             # Ends the server and the engine for every client (a runaway engine, Abyss Terminal's quit-and-stop): only
