@@ -4736,13 +4736,17 @@ static int glm_pack_generate(const Options& o) {
         }
         // Opt-in teacher forcing without sampling, prompt reuse or speculative windows.
         // LOGPOS <ids> writes positions 0..N-2 to STRATA_GLM_LOGPOS, then LPDONE N-1 seconds.
-        if (cmd == "LOGPOS" && getenv("STRATA_GLM_LOGPOS") != nullptr) {
+        // LOGTAIL <prefix length> <ids> prefills once, then writes complete rows from the boundary onward.
+        if ((cmd == "LOGPOS" || cmd == "LOGTAIL") && getenv("STRATA_GLM_LOGPOS") != nullptr) {
             strata::program::begin_logpos(stop_req);
             std::string ids_s, extra, why;
             std::vector<int64_t> ids;
+            int64_t prefix = 0;
+            if (cmd == "LOGTAIL") ss >> prefix;
             ss >> ids_s;
             bool ok = !ids_s.empty() && !(ss >> extra) && parse_i64_list(ids_s.c_str(), ids, why) &&
-                      ids.size() >= 2 && ids.size() <= (size_t) o.max_context;
+                      ids.size() >= 2 && ids.size() <= (size_t) o.max_context &&
+                      prefix >= 0 && (size_t) prefix < ids.size() - 1;
             for (int64_t id : ids) ok = ok && id >= 0 && id < n_vocab;
             if (!ok) {
                 std::printf("ERR LOGPOS invalid ids/context\n");
@@ -4760,7 +4764,12 @@ static int glm_pack_generate(const Options& o) {
             const auto begin = std::chrono::steady_clock::now();
             std::vector<float> lg;
             const char* lp_prefill = getenv("STRATA_GLM_LOGPOS_PREFILL");
-            if (lp_prefill && std::strcmp(lp_prefill, "1") == 0) {
+            if (prefix > 0) {
+                std::vector<int32_t> input(ids.begin(), ids.begin() + prefix);
+                ok = model.prefill(input, why, (int32_t) ids[(size_t) prefix]);
+                if (!ok && why.empty()) why = "LOGTAIL prefix did not run through batched prefill";
+            }
+            if (cmd == "LOGPOS" && lp_prefill && std::strcmp(lp_prefill, "1") == 0) {
                 std::vector<int32_t> input(ids.begin(), ids.end() - 1);
                 model.prefill_logits = [&](int64_t pos, const std::vector<float>& row, std::string& e) {
                     if (strata::program::logpos_cancelled(stop_req, quit_req)) { e = "LOGPOS cancelled"; return false; }
@@ -4771,7 +4780,7 @@ static int glm_pack_generate(const Options& o) {
                 ok = model.prefill(input, why, (int32_t) ids.back());
                 model.prefill_logits = nullptr;
                 if (!ok && why.empty()) why = "LOGPOS prefill unavailable (enable prompt path)";
-            } else for (size_t i = 0; ok && i + 1 < ids.size(); ++i) {
+            } else for (size_t i = (size_t) prefix; ok && i + 1 < ids.size(); ++i) {
                 if (strata::program::logpos_cancelled(stop_req, quit_req)) { why = "LOGPOS cancelled"; ok = false; break; }
                 ok = model.forward({(int32_t) ids[i]}, lg, why) &&
                      logpos.write(i, (int) ids[i + 1], lg, why);
@@ -4788,7 +4797,7 @@ static int glm_pack_generate(const Options& o) {
             model.set_host_logits(false);
             ok = logpos.flush(why) && ok;
             if (ok) {
-                std::printf("LPDONE %zu %.6f\n", ids.size() - 1,
+                std::printf("LPDONE %zu %.6f\n", ids.size() - 1 - (size_t) prefix,
                             std::chrono::duration<double>(std::chrono::steady_clock::now() - begin).count());
             } else std::printf("ERR %s\n", why.c_str());
             std::fflush(stdout);
