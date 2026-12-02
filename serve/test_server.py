@@ -1770,6 +1770,26 @@ class SharedSettings(unittest.TestCase):
         finally:
             self.svc.api_key = ""
 
+    def test_uncensor_header(self):
+        # X-Abyss-Uncensor: the per-route switch for clients that set headers but not body fields
+        hi = {"model": "m", "max_tokens": 20, "messages": [{"role": "user", "content": "hi"}]}
+        for path in ("/v1/chat/completions", "/v1/messages"):
+            for value, on in (("1", True), ("on", True), ("TRUE", True), ("0", False), (" off ", False)):
+                code, b = self.req(path, hi, {"X-Abyss-Uncensor": value, "anthropic-version": "2023-06-01"})
+                self.assertEqual(code, 200, (path, value, b))
+                self.assertIs(self.engine.last_sampling["uncensor"], on, (path, value))
+            code, _ = self.req(path, {**hi, "uncensor": True}, {"X-Abyss-Uncensor": "0"})   # the body's own wins
+            self.assertEqual(code, 200)
+            self.assertIs(self.engine.last_sampling["uncensor"], True)
+            code, b = self.req(path, hi, {"X-Abyss-Uncensor": "maybe"})
+            self.assertEqual(code, 400)
+            self.assertIn("X-Abyss-Uncensor", b["error"]["message"])
+        self.req("/v1/chat/completions", hi)                                   # no header: unchanged
+        self.assertNotIn("uncensor", self.engine.last_sampling)
+        self.req("/settings", {"defaults": {"uncensor": True}})                # the header beats the shared default
+        self.req("/v1/chat/completions", hi, {"X-Abyss-Uncensor": "off"})
+        self.assertIs(self.engine.last_sampling["uncensor"], False)
+
 
 class WebApp(unittest.TestCase):
     """The web app (PR #22's dashboard idea, rebuilt): its page and files, and GET /metrics."""

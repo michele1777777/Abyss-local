@@ -4190,6 +4190,25 @@ def slot_hint(headers, req: dict, api_key) -> tuple[str, str]:
     return ns, sess_h
 
 
+UNCENSOR_HEADER = "X-Abyss-Uncensor"
+
+
+def uncensor_from_header(headers, req: dict) -> dict:
+    """The request with "uncensor" from the X-Abyss-Uncensor header (1 / true / on, 0 / false / off) when its body has
+    no "uncensor" of its own: a client that sets headers per route but not body fields (an agent's provider config)
+    picks the refusal-direction edit per route.  It beats the shared defaults (POST /settings) as a body field does.
+    ValueError (400) names a value it does not know."""
+    raw = headers.get(UNCENSOR_HEADER)
+    if raw is None or "uncensor" in req:
+        return req
+    value = raw.strip().lower()
+    if value in ("1", "true", "on"):
+        return {**req, "uncensor": True}
+    if value in ("0", "false", "off"):
+        return {**req, "uncensor": False}
+    raise ValueError(f"{UNCENSOR_HEADER}: 1, true, on, 0, false or off, not {raw!r}")
+
+
 def key_list(value) -> list[str]:
     """The API keys the server accepts (Strata #1344): llama.cpp's form, several separated by commas ("k1,k2"), or a
     list in the config ("api_key": ["k1", "k2"], for a key that contains a comma)."""
@@ -4979,7 +4998,7 @@ def make_handler(svc: Service):
             self.end_headers()
 
         def _openai(self, req):
-            req = svc.with_shared(req, "openai")
+            req = svc.with_shared(uncensor_from_header(self.headers, req), "openai")
             svc.check_lang(req)
             req["_api"] = "web" if req.get("strata_resume") is True else "openai"   # the Monitor's request table
             req["_slot_ns"], req["_slot_sess"] = slot_hint(self.headers, req, svc.api_key)
@@ -5086,7 +5105,7 @@ def make_handler(svc: Service):
             self._json(200, {"cancelled": job is not None})
 
         def _anthropic(self, req):
-            req = svc.with_shared(req, "anthropic")
+            req = svc.with_shared(uncensor_from_header(self.headers, req), "anthropic")
             svc.check_lang(req)
             req["_api"] = "anthropic"
             req["_slot_ns"], req["_slot_sess"] = slot_hint(self.headers, req, svc.api_key)

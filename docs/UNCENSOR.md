@@ -88,6 +88,7 @@ Requests then run with the edit:
 | --- | --- |
 | a request with `"uncensor": false` | off for that request |
 | a request with `"uncensor": true` or without the key | on |
+| a request with the header `X-Abyss-Uncensor: 0` / `1` (also `false` / `true`, `off` / `on`), and no `"uncensor"` in its body | off / on, as the body key (for clients that set headers per route but not body fields, such as an agent's provider config) |
 | `POST /settings` with `"uncensor": false/true` | the default other apps get (a shared setting, like `temperature`) |
 | the engine protocol: `GEN ... abl=0` / `abl=1` | off / on |
 | `STRATA_GLM_ABL_ON=0` | loaded, but off by default |
