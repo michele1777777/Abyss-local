@@ -7166,7 +7166,15 @@ bool Glm5Model::fast_boundary(std::string& err, bool early) {
                 const char* v = getenv("STRATA_GLM_DEMOTE_TIES");
                 return v != nullptr && std::atoi(v) != 0;
             }();
-            if (rs >= 0 && (R.st[(size_t) rs] == FastState::kRFree || rc_min < bc || (demote_ties && rc_min == bc))) {
+            // STRATA_GLM_DEMOTE=always: every VRAM victim is demoted, the RAM tier's victim dropping to disk in its
+            // place, whatever their counts (with STRATA_GLM_VRAM_EVICT=lru and STRATA_GLM_RAM_EVICT=lru the two
+            // tiers then hold one LRU over VRAM + RAM - the route-trace replays' best non-clairvoyant policy)
+            static const bool demote_always = [] {
+                const char* v = getenv("STRATA_GLM_DEMOTE");
+                return v != nullptr && std::strcmp(v, "always") == 0;
+            }();
+            if (rs >= 0 && (R.st[(size_t) rs] == FastState::kRFree || demote_always || rc_min < bc ||
+                            (demote_ties && rc_min == bc))) {
                 if (R.st[(size_t) rs] == FastState::kRHold) {
                     const int old = R.key[(size_t) rs];
                     F->left[(size_t) old] = 2;
