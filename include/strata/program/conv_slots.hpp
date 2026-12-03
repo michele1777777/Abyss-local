@@ -42,20 +42,30 @@
 
 namespace strata::program::slots {
 
+/// The picture print of a prefix without pictures: what the model's img_hash() gives for it (FNV-1a's start).  A
+/// picture stands in the tokens as image tokens that all look alike, so a slot with pictures also carries the print of
+/// its pictures' rows and positions, and a prompt takes it back only when its own pictures up to there print the same.
+constexpr uint64_t kNoPictures = 1469598103934665603ull;
+/// The picture print of `prompt`'s first `n` tokens (its pictures' rows and positions); empty: a prompt without any.
+using PrintAt = std::function<uint64_t(size_t n)>;
+
 /// A slot's place in a match: the index of the longest slot whose tokens are a proper prefix of `prompt`, in
-/// namespace `ns` (SIZE_MAX: none).  Equal lengths (not normally kept: a superseded slot is dropped) go to the one of
-/// session `sess`, then to the most recently used.  Pure, so conv_slots_test.cpp can walk it.
+/// namespace `ns`, whose pictures `img_at` prints the same (SIZE_MAX: none).  Equal lengths (not normally kept: a
+/// superseded slot is dropped) go to the one of session `sess`, then to the most recently used.  Pure, so
+/// conv_slots_test.cpp can walk it.
 struct Key {
     const int32_t* tokens = nullptr;
     size_t n = 0;
     uint64_t ns = 0, sess = 0, used = 0;
+    uint64_t img = kNoPictures;
 };
 inline size_t best_match(const Key* keys, size_t n_keys, const int32_t* prompt, size_t n_prompt, uint64_t ns,
-                         uint64_t sess) {
+                         uint64_t sess, const PrintAt& img_at = {}) {
     size_t best = SIZE_MAX;
     for (size_t i = 0; i < n_keys; ++i) {
         const Key& k = keys[i];
         if (k.ns != ns || k.n == 0 || k.n >= n_prompt || !std::equal(k.tokens, k.tokens + k.n, prompt)) continue;
+        if ((img_at ? img_at(k.n) : kNoPictures) != k.img) continue;   // the same tokens, other pictures
         if (best == SIZE_MAX || k.n > keys[best].n) {
             best = i;
             continue;
@@ -91,19 +101,23 @@ inline bool ram_fits(uint64_t in_ram, uint64_t bytes, uint64_t cap, int64_t mem_
 /// bit for bit).  A state read one way never continues the other way, so neither setting takes back the other's slots,
 /// and both keep theirs - the engine's default as much as the other.
 inline uint64_t ns_with_edit(uint64_t ns, bool edit_on) { return edit_on ? ns ^ 0xab1ab1ab1ab1ab1aull : ns; }
-/// "-k<16 hex>" in a slot file's name: the namespace it belongs to (none: 0, the default namespace).
-inline uint64_t ns_of_name(const std::string& fn) {
-    const size_t k = fn.rfind("-k");
-    if (k == std::string::npos || k + 2 + 16 > fn.size()) return 0;
+/// "-<tag><16 hex>" in a slot file's name (none: `none`).
+inline uint64_t hex_of_name(const std::string& fn, const char* tag, uint64_t none) {
+    const size_t k = fn.rfind(tag);
+    if (k == std::string::npos || k + 2 + 16 > fn.size()) return none;
     uint64_t v = 0;
     for (size_t i = k + 2; i < k + 18; ++i) {
         const char c = fn[i];
         const int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
-        if (d < 0) return 0;
+        if (d < 0) return none;
         v = v << 4 | (uint64_t) d;
     }
     return v;
 }
+/// "-i<16 hex>" in a slot file's name: the print of its pictures (none: kNoPictures, a slot without pictures).
+inline uint64_t img_of_name(const std::string& fn) { return hex_of_name(fn, "-i", kNoPictures); }
+/// "-k<16 hex>" in a slot file's name: the namespace it belongs to (none: 0, the default namespace).
+inline uint64_t ns_of_name(const std::string& fn) { return hex_of_name(fn, "-k", 0); }
 
 /// A slot's bytes in host memory: pinned (the model allocated it: free_fn gives it back) or an ordinary string.
 struct Buf {
@@ -150,6 +164,7 @@ public:
         std::string path;                      // its file (disk tier, or written on the way there)
         uint64_t bytes = 0, used = 0;
         uint64_t ns = 0, sess = 0;
+        uint64_t img = kNoPictures;            // the print of its pictures (kNoPictures: none)
         BufP ram;                              // its bytes in RAM (the RAM tier), else null
     };
 
@@ -214,6 +229,7 @@ public:
             Slot s;
             s.tokens = std::move(fd.toks);
             s.ns = ns_of_name(fs::path(fd.bin).filename().string());
+            s.img = img_of_name(fs::path(fd.bin).filename().string());
             s.path = fd.bin;
             s.bytes = fd.bytes;
             s.used = ++clock_;
@@ -236,13 +252,18 @@ public:
     }
 
     /// The conversation in the model (its snapshot's `tokens`) into a slot of namespace `ns` (session hint `sess`).
-    /// The caller has checked that it may be set aside (long enough, text only, the default state).  `size_hint`: its
-    /// bytes, when known (room is made in RAM first).  false: not set aside.
-    bool put(const std::vector<int32_t>& tokens, uint64_t ns, uint64_t sess, const char* why, uint64_t size_hint = 0) {
+    /// The caller has checked that it may be set aside (long enough, a model whose slots may hold pictures when it has
+    /// some).  `size_hint`: its bytes, when known (room is made in RAM first).  `img`: the print of its pictures
+    /// (kNoPictures: none).  false: not set aside.
+    bool put(const std::vector<int32_t>& tokens, uint64_t ns, uint64_t sess, const char* why, uint64_t size_hint = 0,
+             uint64_t img = kNoPictures) {
         if (!on()) return false;
-        for (size_t i = slots_.size(); i-- > 0;)   // an earlier state of this conversation is superseded
+        // an earlier state of this conversation is superseded: a slot whose tokens begin this one's, without pictures
+        // (nor then image tokens: its prefix of this conversation has none either) or with the same ones, as long
+        for (size_t i = slots_.size(); i-- > 0;)
             if (slots_[i].ns == ns && slots_[i].tokens.size() <= tokens.size() &&
-                std::equal(slots_[i].tokens.begin(), slots_[i].tokens.end(), tokens.begin()))
+                std::equal(slots_[i].tokens.begin(), slots_[i].tokens.end(), tokens.begin()) &&
+                (slots_[i].img == kNoPictures || (slots_[i].tokens.size() == tokens.size() && slots_[i].img == img)))
                 drop(i);
         while (!slots_.empty() && slots_.size() >= (size_t) cfg_.max_slots) drop(lru_of(SIZE_MAX));
         const bool ram = ram_tier();
@@ -271,6 +292,7 @@ public:
         s.tokens = tokens;
         s.ns = ns;
         s.sess = sess;
+        s.img = img;
         s.bytes = buf->size();
         s.used = ++clock_;
         const uint64_t bytes = s.bytes;
@@ -285,7 +307,7 @@ public:
                 return false;
             }
             if (ram) where = " on disk";
-            s.path = new_path(ns);
+            s.path = new_path(ns, img);
             w_.push({s.path, std::move(buf), s.tokens, bytes});
         }
         slots_.push_back(std::move(s));
@@ -301,16 +323,18 @@ public:
         return true;
     }
 
-    /// The longest slot of namespace `ns` that `prompt` continues, back in the model: the tokens it covers (0: none;
+    /// The longest slot of namespace `ns` that `prompt` continues, with the same pictures (`img_at`: the print of the
+    /// prompt's first n tokens; empty: a prompt without pictures), back in the model: the tokens it covers (0: none;
     /// the model's state is then undefined only when a load failed - the caller resets it).  `tokens_out`: its tokens.
     size_t take(const std::vector<int32_t>& prompt, uint64_t ns, uint64_t sess, std::vector<int32_t>& tokens_out,
-                bool& failed) {
+                bool& failed, const PrintAt& img_at = {}) {
         failed = false;
         if (!on()) return 0;
         std::vector<Key> keys(slots_.size());
         for (size_t i = 0; i < slots_.size(); ++i)
-            keys[i] = {slots_[i].tokens.data(), slots_[i].tokens.size(), slots_[i].ns, slots_[i].sess, slots_[i].used};
-        const size_t best = best_match(keys.data(), keys.size(), prompt.data(), prompt.size(), ns, sess);
+            keys[i] = {slots_[i].tokens.data(), slots_[i].tokens.size(), slots_[i].ns, slots_[i].sess, slots_[i].used,
+                       slots_[i].img};
+        const size_t best = best_match(keys.data(), keys.size(), prompt.data(), prompt.size(), ns, sess, img_at);
         if (best == SIZE_MAX) return 0;
         Slot& s = slots_[best];
         const size_t len = s.tokens.size();
@@ -485,13 +509,17 @@ private:
         const auto space = std::filesystem::space(cfg_.dir, ec);
         return ec || space.available >= (uint64_t) 8 << 30;
     }
-    std::string new_path(uint64_t ns) {
+    std::string new_path(uint64_t ns, uint64_t img) {
         const auto stamp = std::chrono::duration_cast<std::chrono::milliseconds>(
                                std::chrono::system_clock::now().time_since_epoch()).count();
         std::string name = "slot-" + std::to_string(stamp) + "-" + std::to_string(++seq_);
+        char k[24];
         if (ns != 0) {
-            char k[24];
             std::snprintf(k, sizeof k, "-k%016llx", (unsigned long long) ns);
+            name += k;
+        }
+        if (img != kNoPictures) {   // (after the namespace: hex digits never spell "-k" or "-i")
+            std::snprintf(k, sizeof k, "-i%016llx", (unsigned long long) img);
             name += k;
         }
         return (cfg_.dir / (name + ".bin")).string();
@@ -524,7 +552,7 @@ private:
             drop(i);
             return false;
         }
-        if (s.path.empty()) s.path = new_path(s.ns);
+        if (s.path.empty()) s.path = new_path(s.ns, s.img);
         w_.push({s.path, std::move(s.ram), s.tokens, s.bytes});
         s.ram.reset();
         return true;

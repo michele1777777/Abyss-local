@@ -2883,11 +2883,13 @@ static int glm_pack_generate(const Options& o) {
     //   DeepSeek V4 and Hy4: none (the live snapshot only) - not tried, so no "not implemented" line a request.
     // STRATA_GLM_SLOTS=<n> slots (default 4, qwen35 8; 0 off: one conversation in the model, as before), for
     // conversations of STRATA_GLM_SLOT_MIN tokens or more (1024), files in STRATA_GLM_SLOT_DIR (default <pack>/slots,
-    // emptied at start), at most STRATA_GLM_SLOT_GB on disk (16) and never below 8 GB free.  Text only: a
-    // conversation with pictures is not set aside.  A conversation belongs to the API key it came with (GEN key
+    // emptied at start), at most STRATA_GLM_SLOT_GB on disk (16) and never below 8 GB free.  Pictures: a slot keeps
+    // the print of its pictures (img_hash) and a prompt takes it back only with the same ones up to there - GLM-5.3 and
+    // DeepSeek V4.1; on the qwen35 path (M-RoPE: a picture's positions are not its tokens') a conversation with
+    // pictures is not set aside.  A conversation belongs to the API key it came with (GEN key
     // slot_ns=, the server's): another key's requests never take it back, nor continue it in the model.
     namespace sl = strata::program::slots;
-    constexpr uint64_t kNoImages = 1469598103934665603ull;   // img_hash() of a prefix without pictures
+    constexpr uint64_t kNoImages = sl::kNoPictures;   // img_hash() of a prefix without pictures
     bool snap_in_slot = false;   // the model's snapshot is one of the slots, unchanged since
     uint64_t snap_ns = 0, snap_sess = 0;   // the namespace (API key) and session hint of the conversation in the model
     uint64_t req_ns = 0, req_sess = 0;     // this request's (GEN keys slot_ns=<hex>, slot_sess=<hex>)
@@ -2985,21 +2987,23 @@ static int glm_pack_generate(const Options& o) {
     }
     // the conversation in the model (its snapshot, snap_tokens) into a slot
     const auto slot_put = [&](const char* why) {
-        if (slot_max <= 0 || snap_in_slot || snap_tokens.size() < slot_min || snap_img_hash != kNoImages) return;
+        if (slot_max <= 0 || snap_in_slot || snap_tokens.size() < slot_min || (q35_path && snap_img_hash != kNoImages))
+            return;
         const uint64_t hint = q35_path ? model.q35_slot_bytes((int64_t) snap_tokens.size()) : 0;
-        if (slot_store.put(snap_tokens, snap_ns, snap_sess, why, hint)) snap_in_slot = true;
+        if (slot_store.put(snap_tokens, snap_ns, snap_sess, why, hint, snap_img_hash)) snap_in_slot = true;
     };
     // the longest slot this prompt continues (this request's API key's), back in the model: the tokens it covers
     // (0: none)
     const auto slot_take = [&](const std::vector<int32_t>& prompt) -> size_t {
-        if (slot_max <= 0 || !cur_img_pos.empty()) return 0;
+        if (slot_max <= 0 || (q35_path && !cur_img_pos.empty())) return 0;
         std::vector<int32_t> t;
         bool failed = false;
-        const size_t len = slot_store.take(prompt, req_ns, req_sess, t, failed);
+        const size_t len = slot_store.take(prompt, req_ns, req_sess, t, failed,
+                                           cur_img_pos.empty() ? sl::PrintAt{} : sl::PrintAt(img_hash));
         if (failed) snap_tokens.clear();
         if (len == 0) return 0;
         snap_tokens = std::move(t);
-        snap_img_hash = kNoImages;
+        snap_img_hash = img_hash(len);
         snap_in_slot = true;
         snap_ns = req_ns;
         snap_sess = req_sess;

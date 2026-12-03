@@ -254,6 +254,47 @@ int main() {
         st2.finish();
     }
 
+    {   // pictures: their image tokens look alike, so a slot is taken back only by a prompt whose pictures print the
+        // same up to its end - in the pure match, and in a kept folder read back by the next start
+        const auto a = seq(0, 30), b = seq(0, 40);
+        const uint64_t p1 = 0x1111, p2 = 0x2222;
+        sl::Key k[2] = {{a.data(), a.size(), 0, 0, 1, p1}, {b.data(), b.size(), 0, 0, 2, p2}};
+        const auto p = cat(seq(0, 40), seq(500, 3));
+        const sl::PrintAt with1 = [&](size_t) { return p1; }, with2 = [&](size_t) { return p2; };
+        CHECK(sl::best_match(k, 2, p.data(), p.size(), 0, 0, with2) == 1);
+        CHECK(sl::best_match(k, 2, p.data(), p.size(), 0, 0, with1) == 0);           // the shorter, its own pictures
+        CHECK(sl::best_match(k, 2, p.data(), p.size(), 0, 0) == SIZE_MAX);           // a prompt without pictures
+        CHECK(sl::img_of_name("slot-1-2-k00000000000012ab-i0000000000002222.bin") == 0x2222);
+        CHECK(sl::ns_of_name("slot-1-2-k00000000000012ab-i0000000000002222.bin") == 0x12ab);
+        CHECK(sl::img_of_name("slot-1-2-k00000000000012ab.bin") == sl::kNoPictures);
+
+        Fake m;
+        {
+            sl::Store st;
+            auto c = config(root / "pictures", 4, 0.13);
+            c.keep = true;
+            CHECK(st.start(c, hooks(m, st, true, 0)));
+            m.live = a;
+            CHECK(st.put(m.live, 0x12ab, 0, "", 0, p1));
+            m.live = b;   // the same tokens and more, other pictures: the first is not superseded
+            CHECK(st.put(m.live, 0x12ab, 0, " on shutdown", 0, p2));
+            CHECK(st.slots().size() == 2);
+            st.finish();
+        }
+        sl::Store st2;
+        auto c = config(root / "pictures", 4, 0.13);
+        c.keep = true;
+        CHECK(st2.start(c, hooks(m, st2, true, 0)));
+        CHECK(st2.slots().size() == 2);
+        std::vector<int32_t> t;
+        bool failed = false;
+        m.live.clear();
+        CHECK(st2.take(p, 0x12ab, 0, t, failed) == 0);                     // without pictures: neither
+        CHECK(st2.take(p, 0x12ab, 0, t, failed, with1) == 30 && m.live == a);
+        CHECK(st2.take(p, 0x12ab, 0, t, failed, with2) == 40 && m.live == b);
+        st2.finish();
+    }
+
     fs::remove_all(root);
     if (fails) {
         std::fprintf(stderr, "conv_slots_test: %d failure(s)\n", fails);
