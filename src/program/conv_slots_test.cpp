@@ -221,6 +221,39 @@ int main() {
         CHECK(st3.slots().empty());
     }
 
+    {   // the refusal-direction edit (ns_with_edit): a conversation read with it off - the server's default with
+        // "uncensor": false while the engine has the file loaded - is kept on disk when the engine ends and taken back
+        // by the next start; one read with it on is kept too, and neither takes back the other's
+        CHECK(sl::ns_with_edit(0x1234, false) == 0x1234);
+        CHECK(sl::ns_with_edit(0x1234, true) != 0x1234 && sl::ns_with_edit(0, true) != 0);
+        Fake m;
+        const auto off = seq(0, 40), on = seq(0, 30);   // the same prefix, read both ways
+        {
+            sl::Store st;
+            auto c = config(root / "edit", 4, 0.13);
+            c.keep = true;
+            CHECK(st.start(c, hooks(m, st, true, 0)));
+            m.live = on;
+            CHECK(st.put(m.live, sl::ns_with_edit(0x1234, true), 0, ""));
+            m.live = off;
+            CHECK(st.put(m.live, sl::ns_with_edit(0x1234, false), 0, " on shutdown"));
+            st.finish();
+        }
+        sl::Store st2;
+        auto c = config(root / "edit", 4, 0.13);
+        c.keep = true;
+        CHECK(st2.start(c, hooks(m, st2, true, 0)));
+        CHECK(st2.slots().size() == 2);
+        std::vector<int32_t> t;
+        bool failed = false;
+        const auto next = cat(seq(0, 40), seq(7, 2));
+        m.live.clear();
+        CHECK(st2.take(next, sl::ns_with_edit(0x1234, false), 0, t, failed) == 40 && m.live == off);
+        m.live.clear();
+        CHECK(st2.take(next, sl::ns_with_edit(0x1234, true), 0, t, failed) == 30 && m.live == on);   // not the off one's
+        st2.finish();
+    }
+
     fs::remove_all(root);
     if (fails) {
         std::fprintf(stderr, "conv_slots_test: %d failure(s)\n", fails);

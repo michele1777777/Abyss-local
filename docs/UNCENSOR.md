@@ -93,7 +93,9 @@ Requests then run with the edit:
 | the engine protocol: `GEN ... abl=0` / `abl=1` | off / on |
 | `STRATA_GLM_ABL_ON=0` | loaded, but off by default |
 
-A conversation computed with the other setting is not reused (the server keys its cache by the switch).
+A conversation computed with the other setting is not reused (the server keys its cache by the switch). The
+conversation slots keep each setting's conversations apart, so both are set aside and taken back - also across an
+unload or a restart with `STRATA_GLM_SLOT_KEEP=1` - whichever is the default.
 
 **Off is unchanged.** With the file loaded and switched off, the logits match a run without the file bit for bit
 (V4.1, score path KL 0, the same CPU-lane count). **On costs no speed** beyond run-to-run noise (V4.1 on an AI PRO

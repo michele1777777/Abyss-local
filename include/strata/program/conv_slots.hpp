@@ -86,6 +86,11 @@ inline bool ram_fits(uint64_t in_ram, uint64_t bytes, uint64_t cap, int64_t mem_
     if (in_ram + bytes > cap) return false;
     return mem_available <= 0 || (uint64_t) mem_available >= bytes + reserve;
 }
+/// The namespace of a conversation read with the refusal-direction edit on (--uncensor; a request's GEN key abl=1): its
+/// own, apart from the API key's, which holds the conversations read with the edit off or without one (the same state
+/// bit for bit).  A state read one way never continues the other way, so neither setting takes back the other's slots,
+/// and both keep theirs - the engine's default as much as the other.
+inline uint64_t ns_with_edit(uint64_t ns, bool edit_on) { return edit_on ? ns ^ 0xab1ab1ab1ab1ab1aull : ns; }
 /// "-k<16 hex>" in a slot file's name: the namespace it belongs to (none: 0, the default namespace).
 inline uint64_t ns_of_name(const std::string& fn) {
     const size_t k = fn.rfind("-k");

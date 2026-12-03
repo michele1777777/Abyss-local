@@ -2803,7 +2803,8 @@ static int glm_pack_generate(const Options& o) {
     std::vector<int32_t> snap_tokens;   // the prompt prefix the model's saved state belongs to (conversation reuse)
     // the refusal-direction edit's per-request switch (GEN key abl=0|1; --uncensor loads it, on): the default, this
     // request's, and the one the model's sequence was computed with - a state computed the other way is never reused
-    // (the snapshot is dropped on a change; the slots hold default-state conversations only)
+    // (the conversation in the model is set aside on a change; the slots keep each setting's conversations in a namespace
+    // of its own, conv_slots.hpp ns_with_edit)
     const bool abl_def = model.abl_loaded();
     bool abl_req = abl_def, snap_abl = abl_def;
     // raon: the request's reasoning effort (GEN key effort=<name|number>, the server's; empty: STRATA_RAON_EFFORT, else
@@ -2920,7 +2921,8 @@ static int glm_pack_generate(const Options& o) {
     // sizes) and whether the draft block is loaded.  The split itself is checked by slot_load (each part's layers).
     const std::string slot_identity = [&] {
         std::ostringstream id;
-        id << (q35_path ? "abyss-q35-slot-1" : "maya-session-1") << " engine=" << STRATA_VERSION
+        // slot-abl=1: the namespace says whether the edit was on (ns_with_edit); a slot kept before it is not trusted
+        id << (q35_path ? "abyss-q35-slot-1" : "maya-session-1") << " slot-abl=1 engine=" << STRATA_VERSION
            << " mtp=" << (model.has_mtp() ? 1 : 0);
         std::error_code ec;
         for (const char* f : {"index.txt", "dense.bin", "native_experts.txt"})
@@ -2983,8 +2985,7 @@ static int glm_pack_generate(const Options& o) {
     }
     // the conversation in the model (its snapshot, snap_tokens) into a slot
     const auto slot_put = [&](const char* why) {
-        if (slot_max <= 0 || snap_in_slot || snap_tokens.size() < slot_min || snap_img_hash != kNoImages ||
-            snap_abl != abl_def) return;
+        if (slot_max <= 0 || snap_in_slot || snap_tokens.size() < slot_min || snap_img_hash != kNoImages) return;
         const uint64_t hint = q35_path ? model.q35_slot_bytes((int64_t) snap_tokens.size()) : 0;
         if (slot_store.put(snap_tokens, snap_ns, snap_sess, why, hint)) snap_in_slot = true;
     };
@@ -3038,8 +3039,11 @@ static int glm_pack_generate(const Options& o) {
         // restored when this prompt extends it - a chat's next turn reads only what is new
         strata::core::progress_at("the request: restoring a conversation");
         if (abl_def) {
+            if (abl_req != snap_abl) {   // the conversation in the model was read the other way: set aside, not reused
+                slot_put("");
+                snap_tokens.clear();
+            }
             model.abl_enable(abl_req);
-            if (abl_req != snap_abl) snap_tokens.clear();
         }
         if (model.raon_on() && model.raon_alpha() != snap_alpha) {   // (raon: a state steered with another alpha)
             if (!snap_tokens.empty())
@@ -3053,7 +3057,7 @@ static int glm_pack_generate(const Options& o) {
             img_hash(snap_tokens.size()) == snap_img_hash && (slot_max <= 0 || snap_ns == req_ns) &&
             !strata::core::env_on("STRATA_GLM_NO_REUSE") && model.snapshot_restore())
             reuse = snap_tokens.size();
-        if (reuse == 0 && slot_max > 0 && abl_req == abl_def) {
+        if (reuse == 0 && slot_max > 0) {
             slot_put("");              // the conversation in the model, before this prompt overwrites it
             reuse = slot_take(prompt);
         } else if (reuse > 0 && slot_max > 0 && getenv("STRATA_GLM_SLOT_ROUNDTRIP") != nullptr) {
@@ -5006,6 +5010,7 @@ static int glm_pack_generate(const Options& o) {
                 else if (k == "snap_at") { req_snap_at = std::atoll(v.c_str()); }
                 // penalty_* need machinery this mode does not have (history rows): ignored rather than approximated
             }
+            req_ns = sl::ns_with_edit(req_ns, abl_req);   // (the edit's conversations: a namespace of their own)
             if (!bias_err.empty()) {
                 std::printf("ERR %s\n", bias_err.c_str());
                 std::fflush(stdout);
