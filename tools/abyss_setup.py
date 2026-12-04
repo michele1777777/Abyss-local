@@ -9,6 +9,11 @@
     ./setup-deepseek.sh --model ornith       Ornith-1.5-122B, zephel01's IQ3_XXS-B for a 16 GB GPU + 64 GB RAM
                                              (--quant 24G64G: the IQ4_XS file for a 24-32 GB GPU + 64 GB RAM)
     ./setup-deepseek.sh --model ornith35     Ornith-1.5-35B-A3B, the official Q4_K_M for an 8-16 GB GPU + 32 GB RAM
+    ./setup-deepseek.sh --model cyber-tiel-35b  Cyber-Tiel-Coder-35B-A3B (peculiar-ragdoll's security / coding Ornith-35B):
+                                             its UD-Q4_K_XL (22.7 GB; --quant UD-IQ3_XXS: 13.6 GB for a 16 GB GPU)
+    ./setup-deepseek.sh --model qwen4-35b    Qwen4-35B-A3B (BETA), unsloth's UD-Q4_K_XL (24.7 GB + the 11.5 GB n-gram table read
+                                             from the SSD; ~25 GB of VRAM; --quant UD-IQ2_XXS: 11.9 GB + the table, ~12 GB)
+    ./setup-deepseek.sh --model qwen4-35b-ggml  Qwen4-35B-A3B (BETA), ggml-org's Q4_K_M (36.0 GB, the table inside; --quant Q8_0)
     ./setup-deepseek.sh --model laguna       Laguna-S-2.1 (poolside, 118B-A8B), unsloth's UD-IQ4_XS for a 16-32 GB GPU + 64 GB RAM
     ./setup-deepseek.sh --model inkling2mini  Inkling 2 Mini (Thinking Machines, 128x1.8B looped MoE), unsloth's UD-Q4_K_XL
                                              for a 12-32 GB GPU + 32 GB RAM (--quant UD-IQ3_XXS: the 11.7 GB file for an
@@ -21,9 +26,19 @@
                                              images too
     ./setup-deepseek.sh --model inkling2mini-unc  the same model uncensored by AtomicChat, its AD-Q4_K (16.5 GB); images too
     ./setup-deepseek.sh --model inkling2mini-cyber  the same model fine-tuned for security / red-team work (sergiogmn's
-                                             Cyber), its IQ4_NL (17.6 GB); images too
+                                             Cyber), its IQ4_NL (17.6 GB; --quant AP-Q3_K_XL / Q6_K / Q8_0: 13.6 /
+                                             24.7 / 27.8 GB); images too
     ./setup-deepseek.sh --model inkling2mini-unbound  the same model with refusals removed and less looping (nokeepai's
                                              Unbound v3.1), its Q5_K_M (20.1 GB); images too
+    ./setup-deepseek.sh --model inkling2mini-huihui  the same model abliterated by huihui-ai, its IQ4_NL (17.6 GB); images too
+    ./setup-deepseek.sh --model inkling2mini-huihui-gsq  the same over ISTA-DASLab's GSQ-RCO IQ3_S (11.4 GB) for a 12-16 GB
+                                             GPU; images too
+    ./setup-deepseek.sh --model inkling2mini-jp  huihui-ai's abliterated one tuned for Japanese by Aikimi (a test
+                                             version), its UD-Q4_K_XL (17.6 GB; --quant UD-Q3_K_XL: 13.6 GB); images too
+    ./setup-deepseek.sh --model inkling2mini-dsflash  the same model fine-tuned on DeepSeek V4.1 Flash's reasoning
+                                             (Jackrong's DSFlash), its Q4_K_M (17.5 GB; --quant Q6_K: 23.5 GB); images too
+    ./setup-deepseek.sh --model inkling2mini-ora  the same, Ora Computing's 2.6bpw (8.4 GB; --quant 2.4bpw: 7.8 GB) for an
+                                             8-12 GB GPU; images too
     ./setup-deepseek.sh --model inkling2small  Inkling 2 Small (Thinking Machines, 594B MoE; NVIDIA only, text only),
                                              peasantsmith's IQ2_XXS-mix (150 GB) for a 32 GB GPU + 96-128 GB RAM, the rest
                                              read from the SSD
@@ -35,11 +50,15 @@
                                              and image encoder
     ./setup-deepseek.sh --model orcasaq2-cyber-unc  OrcaSAQ-2-Cyber-27B-Uncensored (orcarouter's Qwen3.8-27B, refusals
                                              removed by its maker): its one 15.7 GB file (text only)
+    ./setup-deepseek.sh --model qwen38-27b-cyber  Qwen3.8-27B-Uncensored-Cyber (philbert440's, refusals removed by its
+                                             maker): its Q4_K_M (19.0 GB; --quant Q8_0: 28.6 GB) + its NextN file; text only
     ./setup-deepseek.sh --model bonsai27b    Ternary Bonsai 2.5 27B (prism-ml, ternary Qwen3.8-27B, BETA): PTQ1_0 6.2 GB for an 8 GB+ GPU
     ./setup-deepseek.sh --model qwen35-9b-qsa  Qwen3.5-9B QSA (dense, zephel01's Q4_K_M with a QSA indexer) for an 11 GB+ GPU
     ./setup-deepseek.sh --model ornith-9b-qsa  Ornith-1.5-9B QSA (dense, zephel01's Q4_K_M with a QSA indexer) for an 11 GB+ GPU
     ./setup-deepseek.sh --model mimo-9b     MiMo-V2.6-Distill-Qwen-9B (dense, bartowski's Q4_K_M) for an 11 GB+ GPU
     ./setup-deepseek.sh --model mimo-9b-qsa  MiMo-V2.6-Distill-Qwen-9B QSA (zephel01's Q4_K_M with Qwen3.5-9B QSA's indexer) for an 11 GB+ GPU (128K: 12 GB)
+    ./setup-deepseek.sh --model cyber-ornith-9b  Cyber-Ornith-1.5-9B-OBLITERATED (security work, refusals removed by its
+                                             maker): mradermacher's i1-Q4_K_M (5.6 GB; --quant i1-Q6_K) for an 11 GB+ GPU
     ./setup-deepseek.sh --model sensenova-loop-9b  SenseNova-Loop-9B (looped dense, guideboardlabs' Q4_K_M) for a 10 GB+ GPU
     ./setup-deepseek.sh --model qwen35       Qwen3.5-122B-A10B, zephel01's IQ3_XXS-B2 for a 16 GB GPU + 64 GB RAM
     ./setup-deepseek.sh --model qwen38       Qwen3.8-Flash-Next, zephel01's GGUFs: --quant 12G32G (12 GB GPU + 32 GB RAM),
@@ -54,6 +73,8 @@
                                              go to RAM) + 32 GB RAM or more
     ./setup-deepseek.sh --model hy4          Hy4-flash (Tencent, Engram n-gram table; BETA, NVIDIA only, text only):
                                              zephel01's 32G96G (92.9 GB, Q3_K / IQ2_XXS experts) for a 32 GB GPU + 96 GB RAM
+    ./setup-deepseek.sh --model xing41       Xing4.1-Preview (XingChen-AGI, MLA + DSA indexer; BETA, NVIDIA only, text
+                                             only): zephel01's 32G96G (~92 GB, IQ2_XS experts) for a 32 GB GPU + 96 GB RAM
     ./setup-deepseek.sh --model raon         Raon-1 mini (KRAFTON; BETA, NVIDIA only, text only): KRAFTON's Q4_K_M (19.7 GB)
                                              for an 8-32 GB GPU (the experts that do not fit go to RAM) + 32 GB RAM or more
     ./setup-deepseek.sh --model hymt3        Hy-MT3-30B-A3B (Tencent's translation model; BETA, NVIDIA only, text only):
@@ -75,6 +96,8 @@
     ./setup-deepseek.sh --model qwen38 --dflash   also the DFlash 2 drafter (0.65 GB): faster code (--no-dflash: off)
     ./setup-deepseek.sh --model qwen38-27b   sets up Qwen3.8-27B's DFlash 2 drafter (1.14 GB) too where it fits in VRAM
                                              (a 24 GB+ GPU at UD-Q4_K_XL): faster code / reasoning (--no-dflash: off)
+    ./setup-deepseek.sh --model qwen4-35b    sets up RadixArk's DFlash 2 drafter (0.79 GB) too where it fits in VRAM
+                                             (NVIDIA): code +24-61%, Japanese about even (--no-dflash: off)
 
 What it does:
 
@@ -162,7 +185,7 @@ ORCANANO_DFLASH = {"repo": ORCANANO_REPO, "rev": ORCANANO_REV, "gb": 2.4,
                             "1336ac755846f9be77abb9cca4de99f98bed05e98485cfa46affc4b789ab7f52"),
                    "note": ("orcarouter's DFlash 2 drafter for OrcaCyber-Nano proposes tokens beside the NextN block (the "
                             "answers are still the model's own): code +9% on an RTX 5090; ~2.4 GB of VRAM (--no-dflash: off)")}
-ORCA27 = ("orcacyber-nano", "orcasaq2-cyber-unc")   # (Qwen3.8-27B derivatives: its tables, steps 7-9 as its own)
+ORCA27 = ("orcacyber-nano", "orcasaq2-cyber-unc", "qwen38-27b-cyber")   # (Qwen3.8-27B derivatives: its tables, steps 7-9 as its own)
 LING32_MMPROJ = "mmproj-Ling-3.2-air-f16.gguf"   # (bartowski's repo, top level: 0.87 GB, the vision tower + projector)
 # Inkling 2 Mini's image encoder: ggml-org's BF16 mmproj (the vision tower + projector, 0.64 GB), pinned to the commit
 # the encoder was checked against (abyss-vision's inkling2v; 2026-11-30, the IQ4_NL's commit); every quant of the Mini
@@ -173,7 +196,8 @@ INK2M_MMPROJ = {"repo": "ggml-org/Inkling-2-Mini-GGUF", "revision": "0bdc580634c
 # Inkling 2 Mini and the derivatives set up as it is (the RAM note, the DSpark drafter); all but the abliterated one take
 # the image encoder above (each derivative's own mmproj is the original projector)
 INK2M_KEYS = ("inkling2mini", "inkling2mini-abl", "inkling2mini-3d", "inkling2mini-gsq", "inkling2mini-unc",
-              "inkling2mini-cyber", "inkling2mini-unbound")
+              "inkling2mini-cyber", "inkling2mini-unbound", "inkling2mini-huihui", "inkling2mini-huihui-gsq",
+              "inkling2mini-ora", "inkling2mini-jp", "inkling2mini-dsflash")
 INK2M_IMAGES = tuple(k for k in INK2M_KEYS if k != "inkling2mini-abl")
 # Ternary Bonsai 2.5 27B (prism-ml, Apache-2.0; BETA): Qwen3.8-27B with ternary weights (one FP16 scale a 128) in a
 # blockwise Hadamard basis (prism.hadamard.* in the GGUF: the engine rotates the activations, prism_path.cu).  Two files
@@ -303,6 +327,57 @@ MODELS = {
                  "folder": "", "prefix_tmpl": "Ornith-1.5-35B-{q}.", "model_name": "ornith-1.5-35b-a3b",
                  "prefix": "ornith35", "title": "Ornith-1.5-35B-A3B", "env": {}, "gb": 22, "pack_args": [],
                  "sampling": {"temperature": 0.6, "top_p": 0.95, "top_k": 20}},
+    # peculiar-ragdoll's Cyber-Tiel-Coder-35B-A3B (MIT; a security / coding fine-tune of huihui's abliterated
+    # Ornith-1.5-35B-A3B, the "Sharp" chat template in the GGUF): unsloth-made UD files with the NextN block, one a quant
+    # at the repo's top level, pinned to the commit checked.  Same engine path as ornith35 (its F32 ssm_alpha / beta take
+    # the F32 path, v1.3.243).  2026-12-03, RTX 5090, 32K, 512 tokens greedy, decode code / Japanese: UD-Q4_K_XL 344.6 /
+    # 326.6 tok/s (27.5 GB), UD-IQ3_XXS 362.9 / 317.5 (18.7 GB), 81% of the NextN drafts accepted; the card's sampling
+    "cyber-tiel-35b": {"repo": "peculiar-ragdoll/Cyber-Tiel-Coder-35B-A3B-GGUF-MTP", "quant": "UD-Q4_K_XL",
+                       "quants": ("UD-Q4_K_XL", "UD-IQ3_XXS"),
+                       "revision": "04b28a94b55965c0124c87c4096e141017116338",
+                       "files_by_quant": {
+                           "UD-Q4_K_XL": (("Cyber-Tiel-Coder-35B-A3B-MTP-UD-Q4_K_XL.gguf", 22749880640,
+                                           "0bbcf3cc9be4c976bad20e641baf629dad9c178d39ebdc9cd72129179943c06a"),),
+                           "UD-IQ3_XXS": (("Cyber-Tiel-Coder-35B-A3B-MTP-UD-IQ3_XXS.gguf", 13600579904,
+                                           "d60adb32312166b49ceffbd10aed297aee69626b45ec4e720700450ee048bd0e"),)},
+                       "folder": "", "prefix_tmpl": "Cyber-Tiel-Coder-35B-A3B-MTP-{q}.",
+                       "model_name": "cyber-tiel-coder-35b-a3b", "prefix": "cyber-tiel-35b",
+                       "title": "Cyber-Tiel-Coder-35B-A3B", "env": {}, "gb": 23, "gb_by_quant": {"UD-IQ3_XXS": 14},
+                       "pack_args": [], "sampling": {"temperature": 0.6, "top_p": 0.95, "top_k": 20}},
+    # Qwen4-35B-A3B (Qwen, Apache-2.0; gguf arch qwen4exp - Qwen3.8-Flash-Next's engine path, n_embd 2048, PLE on layer
+    # 1): unsloth's GGUFs, a folder a quant of two shards whose shard 2 holds only the n-gram (PLE) table, the same
+    # 11.5 GB IQ4_NL table its engram/ folder ships once - setup takes that file in place of shard 2 (tools/iq_pack.py
+    # finds it beside shard 1 and writes ple_table.txt).  The table's rows are read from the SSD (direct reads and a row
+    # cache), never from VRAM.  Text only; the MTP block in shard 1 is not run (n-gram drafts).  Pinned to the commit
+    # checked.  2026-12-04, RTX 5090, all in VRAM, 4K prompt + 512 greedy, decode median of 3: UD-Q4_K_XL 220.9 tok/s
+    # (~25 GB of VRAM), UD-IQ2_XXS 240.5 (~12 GB); ggml-org's Q4_K_M 222.0 (~23 GB)
+    "qwen4-35b": {"repo": "unsloth/Qwen4-35B-A3B-GGUF", "quant": "UD-Q4_K_XL", "quants": ("UD-Q4_K_XL", "UD-IQ2_XXS"),
+                  "revision": "742bc191ff171a5678cc369d5d82436612426e23",
+                  "files_by_quant": {
+                      "UD-Q4_K_XL": (("UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf", 24719106144,
+                                      "c70ce391c1a6bb464837e52c5c5648292cb48b7ab38fb01b2238ed0676b97cb8"),
+                                     ("engram/Qwen4-35B-A3B-engram-IQ4_NL.gguf_file", 11520258240,
+                                      "da740466adc6ca45106b7bb1612a6f47be3c0079364be382c299aa001287ba2b")),
+                      "UD-IQ2_XXS": (("UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf", 11876524128,
+                                      "514843cfeff9b3d621db01b91ede4607b8796b2a3ad84a22120914bbc1cfa295"),
+                                     ("engram/Qwen4-35B-A3B-engram-IQ4_NL.gguf_file", 11520258240,
+                                      "da740466adc6ca45106b7bb1612a6f47be3c0079364be382c299aa001287ba2b"))},
+                  "folder": "", "prefix_tmpl": "Qwen4-35B-A3B-{q}-", "model_name": "qwen4-35b-a3b", "prefix": "qwen4-35b",
+                  "title": "Qwen4-35B-A3B", "env": {}, "gb": 25, "gb_by_quant": {"UD-IQ2_XXS": 12},
+                  "pack_args": ["--fast"], "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 20}},
+    # the same model from ggml-org (llama.cpp's own conversion): one file a quant with the n-gram table inside (Q5_0 at
+    # Q4_K_M, Q8_0 at Q8_0), pinned to the commit checked
+    "qwen4-35b-ggml": {"repo": "ggml-org/Qwen4-35B-A3B-GGUF", "quant": "Q4_K_M", "quants": ("Q4_K_M", "Q8_0"),
+                       "revision": "139730111990ae9f6dee8c4660d15a3b7a127c95",
+                       "files_by_quant": {
+                           "Q4_K_M": (("Qwen4-35B-A3B-Q4_K_M.gguf", 36007915136,
+                                       "064e8f1ca0dd253ca8e6ee0120824aec43c005163654e69f7f770bf640197dea"),),
+                           "Q8_0": (("Qwen4-35B-A3B-Q8_0.gguf", 59402710432,
+                                     "346e63634df663c8356105ced2f1df51d477f6327b7e5591fb293fca817d23b0"),)},
+                       "folder": "", "prefix_tmpl": "Qwen4-35B-A3B-{q}.", "model_name": "qwen4-35b-a3b",
+                       "prefix": "qwen4-35b-ggml", "title": "Qwen4-35B-A3B", "env": {}, "gb": 37,
+                       "gb_by_quant": {"Q8_0": 60}, "pack_args": ["--fast"],
+                       "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 20}},
     # Laguna-S-2.1 (poolside, gguf arch laguna: the qwen35moe engine path's laguna layers): unsloth's GGUFs, a folder a
     # quant (3 shards).  For a 16-32 GB GPU + 64 GB RAM (the experts are 53 GB at UD-IQ4_XS); no drafter in the file
     "laguna": {"repo": "unsloth/Laguna-S-2.1-GGUF", "quant": "UD-IQ4_XS", "quants": ("UD-IQ4_XS",),
@@ -393,13 +468,23 @@ MODELS = {
                          "title": "Inkling 2 Mini Uncensored", "env": {}, "gb": 17, "pack_args": [],
                          "sampling": {"temperature": 1.0, "top_k": 50}},
     # sergiogmn's Cyber (a security / red-team fine-tune: a LoRA on layers 4-23's attention output spliced into
-    # ggml-org's IQ4_NL, the experts byte for byte ggml-org's) at IQ4_NL (17.6 GB)
-    "inkling2mini-cyber": {"repo": "sergiogmn/Inkling-2-Mini-Cyber-GGUF", "quant": "IQ4_NL", "quants": ("IQ4_NL",),
+    # ggml-org's IQ4_NL, the experts byte for byte ggml-org's) at IQ4_NL (17.6 GB); its AP-Q3_K_XL / Q6_K / Q8_0 (13.6 /
+    # 24.7 / 27.8 GB) from the same commit
+    "inkling2mini-cyber": {"repo": "sergiogmn/Inkling-2-Mini-Cyber-GGUF", "quant": "IQ4_NL",
+                           "quants": ("IQ4_NL", "AP-Q3_K_XL", "Q6_K", "Q8_0"),
                            "revision": "927509d8d084d9fd5db8fea347e66c67635c8ce5",
-                           "files_by_quant": {"IQ4_NL": (("Inkling-2-Mini-Cyber-IQ4_NL.gguf", 17627940768,
-                                                          "cecf2592f6f6b78be470ca1cb39fa81642e7047fef7a8d50ce70336fab41b8d9"),)},
+                           "files_by_quant": {
+                               "IQ4_NL": (("Inkling-2-Mini-Cyber-IQ4_NL.gguf", 17627940768,
+                                           "cecf2592f6f6b78be470ca1cb39fa81642e7047fef7a8d50ce70336fab41b8d9"),),
+                               "AP-Q3_K_XL": (("Inkling-2-Mini-Cyber-AP-Q3_K_XL.gguf", 13638631840,
+                                               "a8dfa12d01129078fce2333a0f476579470680f3c54734e51e6c0ee54e2b157f"),),
+                               "Q6_K": (("Inkling-2-Mini-Cyber-Q6_K.gguf", 24699073600,
+                                         "d72b15d2f8944bf6a335fd609e0efaa52afaa9161d2ad9e5d7f3657b216f1154"),),
+                               "Q8_0": (("Inkling-2-Mini-Cyber-Q8_0.gguf", 27820099264,
+                                         "cf1bd6b16c1e49663a8275bde63a3f41db9b22c9a4644a3c599918c32ce9b168"),)},
                            "folder": "", "prefix_tmpl": "Inkling-2-Mini-Cyber-{q}.", "model_name": "inkling-2-mini-cyber",
                            "prefix": "inkling2mini-cyber", "title": "Inkling 2 Mini Cyber", "env": {}, "gb": 18,
+                           "gb_by_quant": {"AP-Q3_K_XL": 14, "Q6_K": 25, "Q8_0": 28},
                            "pack_args": [], "sampling": {"temperature": 1.0, "top_k": 50}},
     # nokeepai's Unbound v3.1 (refusals removed by its maker, plus a small add-on trained against looping) at Q5_K_M
     # (20.1 GB); its card's temperature 0.6
@@ -411,6 +496,72 @@ MODELS = {
                              "model_name": "inkling-2-mini-unbound", "prefix": "inkling2mini-unbound",
                              "title": "Inkling 2 Mini Unbound v3.1", "env": {}, "gb": 20, "pack_args": [],
                              "sampling": {"temperature": 0.6, "top_k": 50}},
+    # huihui-ai's abliterated Inkling 2 Mini (2026-12-01, Apache-2.0; refusals removed by its maker in layers 8-12's
+    # attention, the experts untouched, written into existing GGUFs): two of its files, each in a folder of the repo at a
+    # pinned commit.  ggml-org's IQ4_NL (17.6 GB) and ISTA-DASLab's GSQ-RCO IQ3_S (11.4 GB, the ablated weights at Q8_0)
+    # for a 12-16 GB GPU; images with ggml-org's mmproj, unsloth's drafter beside them as inkling2mini
+    "inkling2mini-huihui": {"repo": "huihui-ai/Huihui-Inkling-2-Mini-abliterated-GGUF", "quant": "IQ4_NL",
+                            "quants": ("IQ4_NL",), "revision": "f515aae0ec64f62740090a87b471abbd5b7f6465",
+                            "files_by_quant": {"IQ4_NL": (("ggml-org/Huihui-Inkling-2-Mini-abliterated-IQ4_NL.gguf",
+                                                           17627940896,
+                                                           "a4a64857b9e4ae2519de6c8349b162894b9b623c35453399f729818602b13ec3"),)},
+                            "folder": "ggml-org", "prefix_tmpl": "Huihui-Inkling-2-Mini-abliterated-{q}.",
+                            "model_name": "huihui-inkling-2-mini-abliterated", "prefix": "inkling2mini-huihui",
+                            "title": "Huihui Inkling 2 Mini abliterated", "env": {}, "gb": 18, "pack_args": [],
+                            "sampling": {"temperature": 1.0, "top_k": 50}},
+    "inkling2mini-huihui-gsq": {"repo": "huihui-ai/Huihui-Inkling-2-Mini-abliterated-GGUF", "quant": "IQ3_S",
+                                "quants": ("IQ3_S",), "revision": "f515aae0ec64f62740090a87b471abbd5b7f6465",
+                                "files_by_quant": {"IQ3_S": (("GSQ-RCO/Huihui-Inkling-2-Mini-abliterated-GSQ-RCO-IQ3_S.gguf",
+                                                              11432116480,
+                                                              "2c687e58494b6822d64a5b0a02b41e5e65a8e251aa6356f9122677cd8430c28a"),)},
+                                "folder": "GSQ-RCO", "prefix_tmpl": "Huihui-Inkling-2-Mini-abliterated-GSQ-RCO-{q}.",
+                                "model_name": "huihui-inkling-2-mini-abliterated-gsq-rco", "prefix": "inkling2mini-huihui-gsq",
+                                "title": "Huihui Inkling 2 Mini abliterated GSQ-RCO", "env": {}, "gb": 12, "pack_args": [],
+                                "sampling": {"temperature": 1.0, "top_k": 50}},
+    # Aikimi's Japanese tuning of huihui-ai's abliterated Inkling 2 Mini (2026-12-02, Apache-2.0, a test version: the
+    # final norm and 1,008 output-vocabulary rows retuned on Aya / OASST1 / JaQuAD; its card: Japanese PPL -12.1% on
+    # UD-Q4_K_XL, refusals as huihui-ai's).  Two of its unsloth-folder files at a pinned commit: UD-Q4_K_XL (17.6 GB,
+    # the card's reference) and UD-Q3_K_XL (13.6 GB); images with ggml-org's mmproj, unsloth's drafter as inkling2mini
+    "inkling2mini-jp": {"repo": "Aikimi/Inkling-2-Mini-Abliterated-JP-GGUF", "quant": "UD-Q4_K_XL",
+                        "quants": ("UD-Q4_K_XL", "UD-Q3_K_XL"), "revision": "6c62b5eb5e1dfd2a726e30a5071c2b0bc6bfbf62",
+                        "files_by_quant": {
+                            "UD-Q4_K_XL": (("unsloth/Inkling-2-Mini-JP-test-UD-Q4_K_XL.gguf", 17629760864,
+                                            "5e13cdfcf38754328ad851b2d3bb9ff866d4d095cc857a19d060e636e04bb044"),),
+                            "UD-Q3_K_XL": (("unsloth/Inkling-2-Mini-JP-test-UD-Q3_K_XL.gguf", 13631779424,
+                                            "abf60866e4b22e13e445009f7cd9e8511549ea65166d64d11032383452195b72"),)},
+                        "folder": "unsloth", "prefix_tmpl": "Inkling-2-Mini-JP-test-{q}.",
+                        "model_name": "inkling-2-mini-abliterated-jp", "prefix": "inkling2mini-jp",
+                        "title": "Inkling 2 Mini Abliterated JP", "env": {}, "gb": 18, "gb_by_quant": {"UD-Q3_K_XL": 14},
+                        "pack_args": [], "sampling": {"temperature": 1.0, "top_k": 50}},
+    # Jackrong's DSFlash (2026-12-02, Apache-2.0, experimental): a LoRA fine-tune on DeepSeek V4.1 Flash 1017 / V4 Pro
+    # reasoning traces merged into BF16, at Q4_K_M (17.5 GB) / Q6_K (23.5 GB); its card's sampling (temperature 1.0,
+    # top_k off).  Images take the original projector, as the other derivatives (its own mmproj is untested there)
+    "inkling2mini-dsflash": {"repo": "Jackrong/Inkling-2-Mini-DSFlash-GGUF", "quant": "Q4_K_M", "quants": ("Q4_K_M", "Q6_K"),
+                             "revision": "9afe72734d947b5a4c30b95c6c629076a511c219",
+                             "files_by_quant": {
+                                 "Q4_K_M": (("Inkling-2-Mini-DSFlash-Q4_K_M.gguf", 17478094208,
+                                             "af256ff332b0bfbb1a43a97ea831acd890215f7f12217399244e0f6fad78e398"),),
+                                 "Q6_K": (("Inkling-2-Mini-DSFlash-Q6_K.gguf", 23489841120,
+                                           "9d04798d4c7d054043bf32ffc4c5a119ad216986142c09e803cc02e9a6026b8a"),)},
+                             "folder": "", "prefix_tmpl": "Inkling-2-Mini-DSFlash-{q}.", "model_name": "inkling-2-mini-dsflash",
+                             "prefix": "inkling2mini-dsflash", "title": "Inkling 2 Mini DSFlash", "env": {}, "gb": 18,
+                             "gb_by_quant": {"Q6_K": 24}, "pack_args": [], "sampling": {"temperature": 1.0, "top_k": 0}},
+    # Ora Computing's Inkling 2 Mini (2026-12-01, Apache-2.0): its own low-bit mixes of the original (IQ1_M / IQ1_S ..
+    # IQ2_S gate_up over Q2_0 / NVFP4 down, IQ4_XS embeddings and head), one file a size at the repo's top level, pinned
+    # to the commit checked.  2.6bpw (8.4 GB) and 2.4bpw (7.8 GB) for an 8-12 GB GPU (2026-12-01, RTX 5090 capped at
+    # 8 GB, 32K: decode 158-192 tok/s); KL against Abyss's run of the ggml-org Q8_0 0.100 / 0.134 (unsloth's UD-IQ2_XXS,
+    # 8.5 GB, 0.078).  Images with ggml-org's mmproj, unsloth's drafter beside them as inkling2mini (the repo's own
+    # mmproj / drafter are not used)
+    "inkling2mini-ora": {"repo": "oracomputing/Inkling-2-Mini-Ora-GGUF", "quant": "2.6bpw", "quants": ("2.6bpw", "2.4bpw"),
+                         "revision": "bb3f8842fbaa865e000796de404d737b604b2728",
+                         "files_by_quant": {
+                             "2.6bpw": (("Inkling-2-Mini-Ora-2.6bpw.gguf", 8449059776,
+                                         "c301933ae1023faae1831c0fac38b0605a442d23cf98435de5505ab1b1e8bd3b"),),
+                             "2.4bpw": (("Inkling-2-Mini-Ora-2.4bpw.gguf", 7764270688,
+                                         "f81ccaa973398ca861ddbd84b7cfe951730454f3dcdd7febd15b854f7cd35a51"),)},
+                         "folder": "", "prefix_tmpl": "Inkling-2-Mini-Ora-{q}.", "model_name": "inkling-2-mini-ora",
+                         "prefix": "inkling2mini-ora", "title": "Inkling 2 Mini Ora", "env": {}, "gb": 9,
+                         "gb_by_quant": {"2.4bpw": 8}, "pack_args": [], "sampling": {"temperature": 1.0, "top_k": 50}},
     # Ling-3.2-air (inclusionAI, gguf arch bailingmoe3: the qwen35moe engine path's ling layers - KDA + MLA, 512 experts,
     # BETA; images with bartowski's mmproj and abyss-vision): bartowski's GGUFs, a folder of shards a quant (the small
     # ones one file at the repo's top level).
@@ -470,6 +621,31 @@ MODELS = {
                            "text_only": True, "dflash27": None,
                            "vram_ctx": DENSE27_VRAM, "ffn_gb": DENSE27_FFN_GB, "ram_min": DENSE27_RAM_GB,
                            "small_gpu": DENSE27_SMALL, "gpu_min": 8},
+    # philbert440's Qwen3.8-27B-Uncensored-Cyber (Apache-2.0; v3 of 2026-12-01): Qwen3.8-27B with refusals removed by its
+    # maker and a security fine-tune, one file a quant at the repo's top level, pinned to the commit checked.  Its NextN
+    # block is a separate file of the repo (mtp-*-Q4_0, 1.68 GB, v1.3.244), set up beside the GGUF; the mmproj is not set up
+    # (text only).  Qwen3.8-27B's tables, the files' sizes for the shift (2026-12-03, RTX 5090, 32K, 512 tokens greedy,
+    # decode code / Japanese: Q4_K_M 73.3 / 71.9 tok/s, with the NextN block 102.8 / 116.0 (71-74% accepted, the same
+    # output), 23.8 GB; Q8_0 55.6 / 56.5 -> 79.2 / 93.1, 30.1 GB).  It thinks long: on the 30-question cyber set 5 answers
+    # ran to 8K tokens
+    "qwen38-27b-cyber": {"repo": "philbert440/Qwen3.8-27B-Uncensored-Cyber-GGUF", "quant": "Q4_K_M", "quants": ("Q4_K_M", "Q8_0"),
+                         "revision": "52bdd5ab4e9ba97ca8238436919764c093c51299",
+                         "files_by_quant": {
+                             "Q4_K_M": (("Qwen3.8-27B-Uncensored-Cyber-Q4_K_M.gguf", 18973870912,
+                                         "60b10e2f663ed80a6f5dbc7e0f8f8e49d261db1770b90cf26dda5219b43f1daa"),),
+                             "Q8_0": (("Qwen3.8-27B-Uncensored-Cyber-Q8_0.gguf", 28595764032,
+                                       "8ddf869874b09adc88576a6ad07621964cd18524a68bb373eb1523bbabbe1273"),)},
+                         "quant_gb": {"Q4_K_M": (18.97, True), "Q8_0": (28.60, True)},   # (True: no unsloth NextN fetch)
+                         "picks": ("Q4_K_M", "Q8_0"),
+                         "folder": "", "prefix_tmpl": "Qwen3.8-27B-Uncensored-Cyber-{q}.",
+                         "model_name": "qwen3.8-27b-uncensored-cyber", "prefix": "qwen38-27b-cyber",
+                         "title": "Qwen3.8-27B-Uncensored-Cyber", "env": {}, "gb": 19, "gb_by_quant": {"Q8_0": 29},
+                         "pack_args": [], "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 20},
+                         "mtp_file": ("mtp-Qwen3.8-27B-Uncensored-Cyber-Q4_0.gguf", 1680272000,
+                                      "1bba9e0d2df8dc5e90a5bfdb4b6b4af903ad352a03d4d0295d50de8879dbb56c"),
+                         "text_only": True, "dflash27": None,
+                         "vram_ctx": DENSE27_VRAM, "ffn_gb": DENSE27_FFN_GB, "ram_min": DENSE27_RAM_GB,
+                         "small_gpu": DENSE27_SMALL, "gpu_min": 8},
     # Ternary Bonsai 2.5 27B (prism-ml; BETA): a dense qwen35 like qwen38-27b (BONSAI27_VRAM above); text only (no
     # image projector in the repo); the card's sampling.  An 8 GB GPU keeps a part of the FFN on the CPU lane
     "bonsai27b": {"repo": "prism-ml/Ternary-Bonsai-2.5-27B-GGUF", "quant": "PTQ1_0", "quants": tuple(BONSAI27_QUANTS),
@@ -517,6 +693,26 @@ MODELS = {
                     "prefix": "mimo-9b-qsa", "title": "MiMo-V2.6-Distill-Qwen-9B QSA", "env": {}, "gb": 6,
                     "pack_args": [], "sampling": {"temperature": 0.6, "top_p": 0.95, "top_k": 20},
                     "vram_ctx": MIMO9Q_VRAM, "gpu_min": 11},
+    # mradermacher's imatrix GGUFs of Cyber-Ornith-1.5-9B-OBLITERATED (DuoNeural, Apache-2.0: Ornith-1.5-9B with refusals
+    # removed by its maker, tuned for security work), one file a quant at the repo's top level, pinned to the commit checked.
+    # Qwen3.5-9B's shapes, no NextN block (n-gram drafts), so QSA9_VRAM as mimo-9b.  2026-12-03, RTX 5090, 32K, 512 tokens
+    # greedy, decode code / Japanese: i1-Q4_K_M 221.6 / 240.5 tok/s (11.0 GB), i1-Q6_K 178.9 / 207.6 (12.4 GB).  The card
+    # gives no sampling: Ornith's
+    "cyber-ornith-9b": {"repo": "mradermacher/Cyber-Ornith-1.5-9B-OBLITERATED-i1-GGUF", "quant": "i1-Q4_K_M",
+                        "quants": ("i1-Q4_K_M", "i1-Q6_K"),
+                        "revision": "5936e88f1885b856b54520c372f2cd41e71819fd",
+                        "files_by_quant": {
+                            "i1-Q4_K_M": (("Cyber-Ornith-1.5-9B-OBLITERATED.i1-Q4_K_M.gguf", 5629111872,
+                                           "5b7bdec6919db868e517e9ab9a05ce8be096f6f139798a7b94a3aa3d2d1eab28"),),
+                            "i1-Q6_K": (("Cyber-Ornith-1.5-9B-OBLITERATED.i1-Q6_K.gguf", 7359262272,
+                                         "0a43704d7b18c2eb62fdc6d67b4cf32d5fd4d7a147e1bf0b00d3dc75d88822fd"),)},
+                        "quant_gb": {"i1-Q4_K_M": (5.63, True), "i1-Q6_K": (7.36, True)},
+                        "picks": ("i1-Q4_K_M", "i1-Q6_K"), "folder": "",
+                        "prefix_tmpl": "Cyber-Ornith-1.5-9B-OBLITERATED.{q}.", "model_name": "cyber-ornith-1.5-9b",
+                        "prefix": "cyber-ornith-9b", "title": "Cyber-Ornith-1.5-9B-OBLITERATED", "env": {}, "gb": 6,
+                        "gb_by_quant": {"i1-Q6_K": 8}, "pack_args": [],
+                        "sampling": {"temperature": 0.6, "top_p": 0.95, "top_k": 20},
+                        "vram_ctx": QSA9_VRAM, "gpu_min": 11},
     # SenseNova-Loop-9B: guideboardlabs' GGUFs, one file a quant at the repo's top level; the chat template and the sampling
     # (temperature 1.0, top_p 0.95: general.sampling in the GGUF) are the file's.  One GPU only (the engine runs the loop
     # on one device).  Text only
@@ -571,6 +767,27 @@ MODELS = {
             "nvidia_why": "Hy4-flash runs on NVIDIA GPUs only in this version (CUDA; the HIP build compiles its path, "
                           "but it has not run on an AMD GPU)",
             "one_gpu_why": "the engine has no layer split for Hy4"},
+    # XingChen-AGI's Xing4.1-Preview (Apache-2.0; BETA): GGUF arch deepseek32 (tools/xing41_convert.py from the official
+    # FP8 checkpoint, upcast to BF16) - DeepseekV32's shape: 45 layers of MLA with a DSA indexer (past index_topk 2,048
+    # positions a query attends to its best 2,048), the first 3 dense, 256 experts top-8 + a shared one on the other 42.
+    # zephel01's 32G96G: IQ2_XS routed experts on all 42 MoE layers (our imatrix: 421,888 tokens, Japanese-heavy chats in
+    # Xing's own template + en / zh / ja / code / math), everything else Q8_0; the MTP layer (blk.45) is kept in the
+    # file (IQ4_XS experts) but not read yet - iq_pack drops it.  2 shards at the repo's top level (the imatrix file
+    # beside them is not needed to run: quant_files skips it).  The pack as the plain command (no --compat-bf16).
+    # NVIDIA only (the ds32 path is CUDA's; it has not run on an AMD GPU); one GPU (no layer split for ds32); one
+    # conversation (no slots: the indexer keys are not in the snapshot yet); text only; no drafter.  32K context: what
+    # the beta was checked at (the MLA caches cost VRAM on all 45 layers - 128K takes ~6 GB more than 32K).  The RAM
+    # tier as V4.1's / Hy4's (RAM - 34 GB, 60 on 94): the SSD experts keep the page cache full.  Sampling the model
+    # card's / generation_config's (temperature 0.8, top_p 0.95); its repetition_penalty 1.05 is left out: the engine's
+    # --glm-pack path does not apply penalties.  "gb": 92 (91.9 GB: 2 shards of 47.5 + 44.4 GB)
+    "xing41": {"repo": "zephel01/Xing4.1-Preview-32G96G-GGUF", "quant": "32G96G", "quants": ("32G96G",), "folder": "",
+               "prefix_file": "Xing4.1-Preview-32G96G-", "model_name": "xing4.1-preview", "prefix": "xing41",
+               "title": "Xing4.1-Preview", "env": {}, "gb": 92, "pack_args": [],
+               "sampling": {"temperature": 0.8, "top_p": 0.95},
+               "nvidia_only": True, "context": 32768,
+               "nvidia_why": "Xing4.1-Preview runs on NVIDIA GPUs only in this version (CUDA; it has not run on an AMD "
+                             "GPU)",
+               "one_gpu_why": "the engine has no layer split for Xing4.1 (deepseek32)"},
     # KRAFTON's Raon-1 mini (Apache-2.0 per the model card; BETA, v1.3.211): GGUF arch raon1 - Raon-mHC (4 residual
     # streams), 18 RDA linear-attention layers and 7 NoPE gated MLA layers, 128 experts top-6, SiTU FFNs, and a
     # reasoning-effort steering vector the engine applies per request (GEN effort=).  KRAFTON's own Q4_K_M, one file at
@@ -727,9 +944,23 @@ DFLASH27_REV = "2d9571f8ce46e151f61c6499c99dee6079e1d610"
 DFLASH27_FILE = ("Qwen3.8-27B-DFlash2-Q4_K_M.gguf", 1143006816,
                  "1a25c56858e1ebe93f2718ac1d49d1151f9323325c1bbfd6209370f4db131ebd")
 DFLASH27_GB = 1.4   # (its VRAM: weights, context ring, the draft's buffers - 1.33 GB + the pending rows, measured)
+# Qwen4-35B-A3B's DFlash 2 block drafter (RadixArk's BF16 checkpoint for SGLang, 5 causal layers over the target's
+# layers 19-35; its repo names no license), pinned to the commit measured.  Setup downloads its model.safetensors and
+# config.json and converts them to a Q8_0 GGUF (tools/q4_dflash2_convert.py, ~0.42 GB); the engine loads it from the
+# config's STRATA_Q4X_DFLASH (src/core/dflash2.cu, ~0.5 GB of VRAM) where the whole model fits in VRAM beside it
+DFLASH_Q4_REPO = "RadixArk/Qwen4-35B-A3B-Dflash2"
+DFLASH_Q4_REV = "cb9d9b21871526620506c9a6fb4d3f5ffff1bdc7"
+DFLASH_Q4_FILES = (("model.safetensors", 790326352, "50dd263ecee4e8e8ec26c1a7c3d3b9630450305483c35cad2f4b60cb7ad3dc9d"),
+                   ("config.json", 2072, "62812584d0cb5a1824a8141d7996cd546a97df952fe785a8e6e0c07e96a0801f"))
+DFLASH_Q4_GGUF = "Qwen4-35B-A3B-DFlash2-Q8_0.gguf"
+DFLASH_Q4_NOTE = ("RTX 5090, 512 greedy tokens: code 232.7 -> 374.1 tok/s (UD-Q4_K_XL), 250.5 -> 311.4 (UD-IQ2_XXS); "
+                  "a 4K English prompt +7-20%; Japanese about even (-1 to -3%)")
+DFLASH_Q4_GB = 0.6   # (its VRAM: 0.50 GB loaded, measured, + the verify windows' 8 columns)
+# the VRAM each Qwen4-35B-A3B file takes all in VRAM (measured, RTX 5090, 32K context); others: not on by default
+QWEN4_VRAM_GB = {"UD-Q4_K_XL": 25.0, "UD-IQ2_XXS": 12.0, "Q4_K_M": 23.0}
 TOOL_TEMPLATES = ROOT / "ops" / "abyss-tools"
 MANAGED = ("abyss.sh", "common.sh")        # replaced when the template changes (the old one kept as .bak)
-ONCE = ("README.md",)                      # written only when missing: the user's own notes go there
+ONCE = ("README.md", "README.ja.md")       # written only when missing: the user's own notes go there
 
 
 def quant_files(quant: str, repo: str = REPO, folder: str | None = None, prefix: str = "") -> list[tuple[str, int, str]]:
@@ -1135,7 +1366,7 @@ def vram_tier_env(model: str, backend: str, vram_gb: float, ram_gb: float) -> di
 
 
 def v41_ram_tier(ram_gb: float, drafter_bytes: int = 0) -> int:
-    """STRATA_GLM_RAM_GB for V4.1 / Hy4 below 160 GB of RAM: RAM - 34, floor 16 (94 -> 60, 123 -> 89, 128 -> 94).
+    """STRATA_GLM_RAM_GB for V4.1 / Hy4 / Xing4.1 below 160 GB of RAM: RAM - 34, floor 16 (94 -> 60, 123 -> 89, 128 -> 94).
     v1.3.212 capped it at 65% of RAM (123 -> 80) after systemd-oomd killed three V4.1 132G loads at 89; since then
     the engine drops the shards' mappings and page cache after the load on Linux (~12 GB less page cache on V4.1), and
     on a 123 GB box 89 loaded and ran both V4.1 packs (UD-IQ2_XXS, our 132G; CLI and server) with another process
@@ -1380,9 +1611,66 @@ def dflash27_step(a, data: Path, cfg: Path, gpus, fits: bool, drafter: dict | No
     save(f"DFlash 2 drafter on in {cfg.name} (STRATA_Q35_DFLASH)")
 
 
+def dflash_q4_step(a, data: Path, cfg: Path, gpus, backend: str, quant: str) -> None:
+    """Qwen4-35B-A3B's DFlash 2 drafter, on by default where the whole file and the drafter fit in one NVIDIA GPU's
+    VRAM: the checkpoint downloaded (SHA-256 checked), converted to the GGUF the engine reads and named in the config's
+    env; --no-dflash takes it out (the files stay), --dflash sets it up on a smaller GPU too."""
+    conf = json.loads(cfg.read_text(encoding="utf-8"))
+    env = conf.setdefault("env", {})
+    have = env.get("STRATA_Q4X_DFLASH") or None
+
+    def save(what: str) -> None:
+        cfg.write_text(json.dumps(conf, indent=1) + "\n", encoding="utf-8")
+        S.ok(what)
+
+    if a.no_dflash or (have and len(gpus) > 1):   # (the engine runs it on one device only)
+        if have:
+            del env["STRATA_Q4X_DFLASH"]
+            save(f"DFlash 2 drafter off in {cfg.name} (the file stays: {have})")
+        else:
+            S.ok("DFlash 2 drafter: off (--no-dflash)")
+        return
+    if len(gpus) > 1:
+        S.ok("DFlash 2 drafter: not with a layer split")
+        return
+    if have and Path(have).exists():
+        S.ok(f"DFlash 2 drafter: on ({have})")
+        return
+    need = QWEN4_VRAM_GB.get(quant)
+    vram = (gpus[0].get("vram_gb") or 0.0) if gpus else 0.0
+    fits = backend == "cuda" and need is not None and vram - need >= 1.5 + DFLASH_Q4_GB
+    if not a.dflash and not fits:
+        S.ok(f"DFlash 2 drafter: off - the {quant} file and the drafter (~{DFLASH_Q4_GB} GB) do not both fit in this "
+             "GPU's VRAM, or not measured there (--dflash sets it up anyway)")
+        return
+    if backend != "cuda":
+        S.ok("DFlash 2 drafter: NVIDIA only")
+        return
+    src = data / "models" / DFLASH_Q4_REPO
+    S.say("  RadixArk's DFlash 2 drafter proposes up to 7 tokens a step (the answers are still the model's own):")
+    S.say("  " + DFLASH_Q4_NOTE + " (--no-dflash: off)")
+    for name, size, sha in DFLASH_Q4_FILES:
+        dst = src / name
+        S.say(f"  {name}, {size / 1e9:.2f} GB -> {src}")
+        S.download(DSPARK_URL.format(repo=DFLASH_Q4_REPO, rev=DFLASH_Q4_REV, file=name), dst, name)
+        if not verified(dst, sha):
+            S.fail(f"{dst.name} does not match Hugging Face's SHA-256", "delete it and run again")
+    out = src / DFLASH_Q4_GGUF
+    if not out.exists():
+        S.say(f"  converting to {out.name} (tools/q4_dflash2_convert.py) ...")
+        tmp = out.with_name(out.name + ".part")
+        import subprocess
+        r = subprocess.run([sys.executable, str(ROOT / "tools" / "q4_dflash2_convert.py"), str(src), str(tmp)])
+        if r.returncode != 0 or not tmp.exists():
+            S.fail("the drafter's conversion failed", "run the setup again, or --no-dflash")
+        tmp.replace(out)
+    env["STRATA_Q4X_DFLASH"] = str(out)
+    save(f"DFlash 2 drafter on in {cfg.name} (STRATA_Q4X_DFLASH)")
+
+
 def make_tools(tools: Path) -> None:
     """The Abyss-tools folder from ops/abyss-tools: abyss.sh and common.sh follow the template (a changed one is kept
-    as .bak), README.md is written once."""
+    as .bak), README.md and its Japanese mirror README.ja.md are written once."""
     tools.mkdir(parents=True, exist_ok=True)
     (tools / "logs").mkdir(exist_ok=True)
     for name in MANAGED + ONCE:
@@ -1816,10 +2104,10 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Set up DeepSeek V4 Flash / V4.1 Flash 1017 on Abyss")
     ap.add_argument("--model", choices=tuple(MODELS), default="v4", help="v4: DeepSeek V4 Flash 0731 (unsloth's GGUF, "
                     "the default); v41: DeepSeek V4.1 Flash 1017 (zephel01's LDLQ GGUF for a 32 GB GPU + 96 GB RAM, BETA); "
-                    "ornith: Ornith-1.5-122B, ornith35: Ornith-1.5-35B-A3B (the official Q4_K_M, for an 8-16 GB GPU), laguna: Laguna-S-2.1 (unsloth's UD-IQ4_XS, a 16-32 GB GPU + 64 GB RAM), inkling2mini: Inkling 2 Mini (unsloth's UD-Q4_K_XL, a 12-32 GB GPU + 32 GB RAM, or UD-IQ3_XXS for an 8-16 GB GPU; images too), inkling2mini-abl: the same abliterated (orcarouter's Mix-16G, a 16-24 GB GPU), inkling2mini-3d: the same fine-tuned for Three.js scenes (ccore's Q4_K_M, a 24-32 GB GPU, or a 12-16 GB GPU + 32 GB RAM; images too), inkling2mini-gsq: the same, ISTA-DASLab's GSQ-RCO IQ3_S (a 12-16 GB GPU; images too), inkling2mini-unc: the same uncensored (AtomicChat's AD-Q4_K, a 24-32 GB GPU, or a 12-16 GB GPU + 32 GB RAM; images too), inkling2mini-cyber: the same fine-tuned for security work (sergiogmn's IQ4_NL, the same GPUs; images too), inkling2mini-unbound: the same with refusals removed (nokeepai's Unbound v3.1 Q5_K_M, a 24-32 GB GPU, or a 12-16 GB GPU + 32 GB RAM; images too), inkling2small: Inkling 2 Small (peasantsmith's IQ2_XXS-mix, a 32 GB GPU + 96-128 GB RAM, the rest from the SSD; NVIDIA only, text only), ling32air: Ling-3.2-air (bartowski's Q4_K_M, a 24-32 GB GPU + 64-96 GB RAM, or IQ3_XS for a 24 GB GPU + 64 GB RAM; BETA, images too), qwen38-27b: Qwen3.8-27B (unsloth's UD-Q4_K_XL, an 8 GB+ GPU, the FFN partly in RAM under 20 GB), orcacyber-nano: OrcaCyber-Nano-1.0 (orcarouter's Qwen3.8-27B for security work: its Mix-13G, an 8 GB+ GPU as qwen38-27b; images too), orcasaq2-cyber-unc: OrcaSAQ-2-Cyber-27B-Uncensored (orcarouter's Qwen3.8-27B, refusals removed by its maker: its 15.7 GB file, an 8 GB+ GPU as qwen38-27b; text only), bonsai27b: Ternary Bonsai 2.5 27B (prism-ml's PTQ1_0, an 8 GB+ GPU, text only, BETA), qwen35-9b-qsa: Qwen3.5-9B QSA (zephel01's Q4_K_M, an 11 GB+ GPU, text only), ornith-9b-qsa: Ornith-1.5-9B QSA (the same, text only), mimo-9b: MiMo-V2.6-Distill-Qwen-9B (bartowski's Q4_K_M, an 11 GB+ GPU, text only), mimo-9b-qsa: the same with a QSA indexer (zephel01's), sensenova-loop-9b: SenseNova-Loop-9B (guideboardlabs' Q4_K_M, a 10 GB+ GPU, text only), qwen35: Qwen3.5-122B-A10B (zephel01's IQ3_XXS for a 16 GB GPU + 64 GB RAM), memt-flash: MemT-1.0-Flash (native memory, BETA, NVIDIA only: zephel01's overlay over the v4 32G96G L97 shards, which it sets up too, a 32 GB GPU + 96 GB RAM), memt-nano: MemT-1.0-Nano (native memory, BETA, NVIDIA only: zephel01's Q4_K_M, an 8-32 GB GPU), hy4: Hy4-flash (BETA, NVIDIA only, text only: zephel01's 32G96G, a 32 GB GPU + 96 GB RAM), raon: Raon-1 mini (BETA, NVIDIA only, text only: KRAFTON's Q4_K_M, an 8-32 GB GPU), hymt3: Hy-MT3-30B-A3B (Tencent's translation model, BETA, NVIDIA only, text only: its Q4_K_M or Q8_0, an 8-32 GB GPU), giga4: GigaChat4-37B-A4B (BETA, NVIDIA only, text only, noncommercial use by individuals: ai-sage's Q4_K_M, an 8-32 GB GPU), ernie55: ERNIE-5.5-Flash-Preview (BETA, NVIDIA only, text only: Xylolabs' IQ2_XXS, a 24-32 GB GPU + 64 GB RAM; the prompt read a token at a time), gemma4: Gemma 4 26B-A4B (BETA, NVIDIA only, text only: unsloth's UD-Q4_K_XL, a 12-24 GB GPU + 32 GB RAM); "
+                    "ornith: Ornith-1.5-122B, ornith35: Ornith-1.5-35B-A3B (the official Q4_K_M, for an 8-16 GB GPU), cyber-tiel-35b: Cyber-Tiel-Coder-35B-A3B (peculiar-ragdoll's security / coding fine-tune of Ornith-35B: its UD-Q4_K_XL, a 24-32 GB GPU, or a 12-16 GB GPU + 32 GB RAM, or UD-IQ3_XXS for a 16 GB GPU), qwen4-35b: Qwen4-35B-A3B (BETA, text only: unsloth's UD-Q4_K_XL, all in VRAM on a 32 GB GPU (~25 GB), on smaller GPUs the rest of the experts in RAM, or UD-IQ2_XXS, ~12 GB, for a 16 GB GPU; the n-gram table read from the SSD, not VRAM), qwen4-35b-ggml: the same, ggml-org's Q4_K_M (or Q8_0), laguna: Laguna-S-2.1 (unsloth's UD-IQ4_XS, a 16-32 GB GPU + 64 GB RAM), inkling2mini: Inkling 2 Mini (unsloth's UD-Q4_K_XL, a 12-32 GB GPU + 32 GB RAM, or UD-IQ3_XXS for an 8-16 GB GPU; images too), inkling2mini-abl: the same abliterated (orcarouter's Mix-16G, a 16-24 GB GPU), inkling2mini-3d: the same fine-tuned for Three.js scenes (ccore's Q4_K_M, a 24-32 GB GPU, or a 12-16 GB GPU + 32 GB RAM; images too), inkling2mini-gsq: the same, ISTA-DASLab's GSQ-RCO IQ3_S (a 12-16 GB GPU; images too), inkling2mini-unc: the same uncensored (AtomicChat's AD-Q4_K, a 24-32 GB GPU, or a 12-16 GB GPU + 32 GB RAM; images too), inkling2mini-cyber: the same fine-tuned for security work (sergiogmn's IQ4_NL, the same GPUs, or AP-Q3_K_XL for a 16 GB GPU, Q6_K / Q8_0 for a 32 GB GPU; images too), inkling2mini-unbound: the same with refusals removed (nokeepai's Unbound v3.1 Q5_K_M, a 24-32 GB GPU, or a 12-16 GB GPU + 32 GB RAM; images too), inkling2mini-huihui: the same abliterated by huihui-ai (ggml-org's IQ4_NL with its edit, the same GPUs; images too), inkling2mini-huihui-gsq: the same over ISTA-DASLab's GSQ-RCO IQ3_S (a 12-16 GB GPU; images too), inkling2mini-ora: the same, Ora Computing's 2.6bpw or 2.4bpw (an 8-12 GB GPU; images too), inkling2mini-jp: huihui-ai's abliterated one tuned for Japanese by Aikimi (a test version: its UD-Q4_K_XL, a 24-32 GB GPU, or a 12-16 GB GPU + 32 GB RAM, or UD-Q3_K_XL for a 16 GB GPU; images too), inkling2mini-dsflash: the same fine-tuned on DeepSeek V4.1 Flash's reasoning (Jackrong's Q4_K_M, a 24-32 GB GPU, or a 12-16 GB GPU + 32 GB RAM, or Q6_K for a 32 GB GPU; images too), inkling2small: Inkling 2 Small (peasantsmith's IQ2_XXS-mix, a 32 GB GPU + 96-128 GB RAM, the rest from the SSD; NVIDIA only, text only), ling32air: Ling-3.2-air (bartowski's Q4_K_M, a 24-32 GB GPU + 64-96 GB RAM, or IQ3_XS for a 24 GB GPU + 64 GB RAM; BETA, images too), qwen38-27b: Qwen3.8-27B (unsloth's UD-Q4_K_XL, an 8 GB+ GPU, the FFN partly in RAM under 20 GB), orcacyber-nano: OrcaCyber-Nano-1.0 (orcarouter's Qwen3.8-27B for security work: its Mix-13G, an 8 GB+ GPU as qwen38-27b; images too), orcasaq2-cyber-unc: OrcaSAQ-2-Cyber-27B-Uncensored (orcarouter's Qwen3.8-27B, refusals removed by its maker: its 15.7 GB file, an 8 GB+ GPU as qwen38-27b; text only), qwen38-27b-cyber: Qwen3.8-27B-Uncensored-Cyber (philbert440's Qwen3.8-27B, refusals removed by its maker: its Q4_K_M, an 8 GB+ GPU as qwen38-27b, or Q8_0; text only), bonsai27b: Ternary Bonsai 2.5 27B (prism-ml's PTQ1_0, an 8 GB+ GPU, text only, BETA), qwen35-9b-qsa: Qwen3.5-9B QSA (zephel01's Q4_K_M, an 11 GB+ GPU, text only), ornith-9b-qsa: Ornith-1.5-9B QSA (the same, text only), mimo-9b: MiMo-V2.6-Distill-Qwen-9B (bartowski's Q4_K_M, an 11 GB+ GPU, text only), mimo-9b-qsa: the same with a QSA indexer (zephel01's), cyber-ornith-9b: Cyber-Ornith-1.5-9B-OBLITERATED (mradermacher's i1-Q4_K_M, an 11 GB+ GPU, text only), sensenova-loop-9b: SenseNova-Loop-9B (guideboardlabs' Q4_K_M, a 10 GB+ GPU, text only), qwen35: Qwen3.5-122B-A10B (zephel01's IQ3_XXS for a 16 GB GPU + 64 GB RAM), memt-flash: MemT-1.0-Flash (native memory, BETA, NVIDIA only: zephel01's overlay over the v4 32G96G L97 shards, which it sets up too, a 32 GB GPU + 96 GB RAM), memt-nano: MemT-1.0-Nano (native memory, BETA, NVIDIA only: zephel01's Q4_K_M, an 8-32 GB GPU), hy4: Hy4-flash (BETA, NVIDIA only, text only: zephel01's 32G96G, a 32 GB GPU + 96 GB RAM), xing41: Xing4.1-Preview (BETA, NVIDIA only, text only: zephel01's 32G96G, a 32 GB GPU + 96 GB RAM), raon: Raon-1 mini (BETA, NVIDIA only, text only: KRAFTON's Q4_K_M, an 8-32 GB GPU), hymt3: Hy-MT3-30B-A3B (Tencent's translation model, BETA, NVIDIA only, text only: its Q4_K_M or Q8_0, an 8-32 GB GPU), giga4: GigaChat4-37B-A4B (BETA, NVIDIA only, text only, noncommercial use by individuals: ai-sage's Q4_K_M, an 8-32 GB GPU), ernie55: ERNIE-5.5-Flash-Preview (BETA, NVIDIA only, text only: Xylolabs' IQ2_XXS, a 24-32 GB GPU + 64 GB RAM; the prompt read a token at a time), gemma4: Gemma 4 26B-A4B (BETA, NVIDIA only, text only: unsloth's UD-Q4_K_XL, a 12-24 GB GPU + 32 GB RAM); "
                     "qwen38: Qwen3.8-Flash-Next, glm: GLM-5.3-Flash (zephel01's GGUFs, --quant picks the PC size)")
     ap.add_argument("--quant", help="v4: a folder of " + REPO + " (default UD-Q2_K_XL, the tested one), or zephel01's 16G64G / 32G64G / 32G96G; v41: 132G "
-                    "(default, speed) or 139G (quality); ornith: IQ3_XXS-B, 24G64G, 32G128G (Ornith-1.5-397B) or 16G64G (Ornith-1.5-397B on a 16 GB GPU); ornith35: Q4_K_M (default), Q5_K_M, Q6_K or Q8_0; laguna: UD-IQ4_XS; inkling2mini: UD-Q4_K_XL (default) or UD-IQ3_XXS; inkling2mini-abl: Mix-16G (default) or Mix-12G; inkling2mini-3d: Q4_K_M (default) or Q8_0; inkling2mini-gsq: IQ3_S; inkling2mini-unc: AD-Q4_K; inkling2mini-cyber: IQ4_NL; inkling2mini-unbound: Q5_K_M; inkling2small: IQ2_XXS-mix; ling32air: Q4_K_M (default) or IQ3_XS; qwen38-27b: any file of unsloth/Qwen3.8-27B-GGUF (UD-IQ1_S .. UD-Q8_K_XL, Q4_0, Q4_1, Q8_0, BF16; default UD-Q4_K_XL); orcacyber-nano: Mix-13G (default) or Mix-15.7G; orcasaq2-cyber-unc: SAQ2; bonsai27b: PTQ1_0 (default, with the MTP block) or Q2_0; qwen35-9b-qsa / ornith-9b-qsa / mimo-9b / mimo-9b-qsa: Q4_K_M (default) or Q8_0; sensenova-loop-9b: Q4_K_M (default), Q3_K_M, Q4_0 or Q8_0; qwen38: 12G32G, 16G64G or 24G64G; glm: 32G96G or 32G128G; memt-flash: 32G96G; memt-nano: Q4_K_M; hy4: 32G96G; raon: Q4_K_M; hymt3: Q4_K_M (default) or Q8_0; giga4: Q4_K_M; ernie55: IQ2_XXS; gemma4: UD-Q4_K_XL (default), Q8_0 or any UD file of unsloth/gemma-4-26B-A4B-it-GGUF (UD-IQ2_XXS .. UD-Q8_K_XL).  Without it, the PC-size file that suits this PC's VRAM + RAM is "
+                    "(default, speed) or 139G (quality); ornith: IQ3_XXS-B, 24G64G, 32G128G (Ornith-1.5-397B) or 16G64G (Ornith-1.5-397B on a 16 GB GPU); ornith35: Q4_K_M (default), Q5_K_M, Q6_K or Q8_0; cyber-tiel-35b: UD-Q4_K_XL (default) or UD-IQ3_XXS; qwen4-35b: UD-Q4_K_XL (default) or UD-IQ2_XXS; qwen4-35b-ggml: Q4_K_M (default) or Q8_0; laguna: UD-IQ4_XS; inkling2mini: UD-Q4_K_XL (default) or UD-IQ3_XXS; inkling2mini-abl: Mix-16G (default) or Mix-12G; inkling2mini-3d: Q4_K_M (default) or Q8_0; inkling2mini-gsq: IQ3_S; inkling2mini-unc: AD-Q4_K; inkling2mini-cyber: IQ4_NL (default), AP-Q3_K_XL, Q6_K or Q8_0; inkling2mini-unbound: Q5_K_M; inkling2mini-huihui: IQ4_NL; inkling2mini-huihui-gsq: IQ3_S; inkling2mini-ora: 2.6bpw (default) or 2.4bpw; inkling2mini-jp: UD-Q4_K_XL (default) or UD-Q3_K_XL; inkling2mini-dsflash: Q4_K_M (default) or Q6_K; inkling2small: IQ2_XXS-mix; ling32air: Q4_K_M (default) or IQ3_XS; qwen38-27b: any file of unsloth/Qwen3.8-27B-GGUF (UD-IQ1_S .. UD-Q8_K_XL, Q4_0, Q4_1, Q8_0, BF16; default UD-Q4_K_XL); orcacyber-nano: Mix-13G (default) or Mix-15.7G; orcasaq2-cyber-unc: SAQ2; qwen38-27b-cyber: Q4_K_M (default) or Q8_0; cyber-ornith-9b: i1-Q4_K_M (default) or i1-Q6_K; bonsai27b: PTQ1_0 (default, with the MTP block) or Q2_0; qwen35-9b-qsa / ornith-9b-qsa / mimo-9b / mimo-9b-qsa: Q4_K_M (default) or Q8_0; sensenova-loop-9b: Q4_K_M (default), Q3_K_M, Q4_0 or Q8_0; qwen38: 12G32G, 16G64G or 24G64G; glm: 32G96G or 32G128G; memt-flash: 32G96G; memt-nano: Q4_K_M; hy4: 32G96G; xing41: 32G96G; raon: Q4_K_M; hymt3: Q4_K_M (default) or Q8_0; giga4: Q4_K_M; ernie55: IQ2_XXS; gemma4: UD-Q4_K_XL (default), Q8_0 or any UD file of unsloth/gemma-4-26B-A4B-it-GGUF (UD-IQ2_XXS .. UD-Q8_K_XL).  Without it, the PC-size file that suits this PC's VRAM + RAM is "
                     "proposed (and taken with --yes; a file set up before is kept); v4 keeps UD-Q2_K_XL and names the one that suits")
     ap.add_argument("--name", help="the model's name in abyss-<name>.json / run-abyss-<name>.sh (default dsv4-<quant>, "
                                    "dsv41-<quant>)")
@@ -1852,9 +2140,9 @@ def main() -> int:
                     "in the config instead of the MTP layer: faster code and lists, slower prose (docs/MANUAL.md, "
                     "Qwen3.8-Flash-Next); one GPU.  (qwen38-27b) set up its DFlash 2 drafter (1.14 GB) also where it does "
                     "not fit in VRAM beside the model (it is set up by default where it fits); orcacyber-nano: the same with its own "
-                    "drafter (2.06 GB)")
+                    "drafter (2.06 GB); qwen4-35b: RadixArk's DFlash 2 drafter (0.79 GB, converted to a 0.42 GB GGUF), the same")
     ap.add_argument("--no-dflash", action="store_true", help="turn the DFlash 2 drafter off in the config (the file stays); "
-                    "qwen38-27b / orcacyber-nano: do not set it up")
+                    "qwen38-27b / orcacyber-nano / qwen4-35b: do not set it up")
     ap.add_argument("--tools-only", action="store_true", help="only create / update the Abyss-tools folder")
     a = ap.parse_args()
     if a.dspark and a.no_dspark:
@@ -1885,7 +2173,7 @@ def main() -> int:
         S.fail(model.get("nvidia_why") or
                f"{model['title']}'s native memory runs on NVIDIA GPUs only in this version (CUDA; on AMD it is untested)",
                "an NVIDIA GPU (RTX 30 / 40 / 50); on AMD, DeepSeek V4 Flash 0731 (--model v4 --quant 32G96G) or "
-               "Ornith-1.5-35B-A3B (--model ornith35) run" + ("" if a.model in ("hy4", "raon", "hymt3", "giga4", "ernie55", "gemma4") else " without the memory"))
+               "Ornith-1.5-35B-A3B (--model ornith35) run" + ("" if a.model in ("hy4", "xing41", "raon", "hymt3", "giga4", "ernie55", "gemma4") else " without the memory"))
     hip_extra = None
     if backend == "hip":
         gpus, hip_extra = hip_engine(a)
@@ -1953,9 +2241,12 @@ def main() -> int:
         S.ok(f"RAM {S.ram_gb():.0f} GB (the {quant} file is ~{model['gb_by_quant'].get(quant, model['gb'])} GB: a 24-32 GB "
              "GPU + 64-96 GB RAM holds every "
              "expert; less reads from the SSD)")
-    elif a.model == "ornith35":
-        S.ok(f"RAM {S.ram_gb():.0f} GB (the {quant} file is ~{model['gb']} GB: VRAM + RAM hold it all on an 8-16 GB GPU + "
+    elif a.model in ("ornith35", "cyber-tiel-35b"):
+        S.ok(f"RAM {S.ram_gb():.0f} GB (the {quant} file is ~{model['gb_by_quant'].get(quant, model['gb']) if model.get('gb_by_quant') else model['gb']} GB: VRAM + RAM hold it all on an 8-16 GB GPU + "
              "32 GB RAM PC)")
+    elif a.model in ("qwen4-35b", "qwen4-35b-ggml"):
+        S.ok(f"RAM {S.ram_gb():.0f} GB (the {quant} file is ~{model['gb_by_quant'].get(quant, model['gb'])} GB: VRAM + RAM "
+             "hold the model; the n-gram table's rows are read from the SSD, not VRAM - keep it on an NVMe)")
     elif a.model == "memt-flash":
         S.ok(f"RAM {S.ram_gb():.0f} GB (made for a 32 GB GPU + 96 GB RAM, as its base L97: with VRAM, ~100 GB holds every "
              "expert; less reads from the SSD)")
@@ -2020,6 +2311,15 @@ def main() -> int:
         if (gpus[0].get("vram_gb") or 0) < 30 or S.ram_gb() < 90:
             S.warn("Hy4-flash 32G96G is measured on a 32 GB GPU + 94 GB RAM only: with less, more experts come from the "
                    "SSD (slower)")
+    elif a.model == "xing41":
+        S.ok(f"RAM {S.ram_gb():.0f} GB (the {quant} file is ~{model['gb']} GB, made for a 32 GB GPU + 96 GB RAM: the experts "
+             "that do not fit there are read from the SSD - keep the model on a fast NVMe)")
+        S.say("  Xing4.1-Preview 32G96G on an RTX 5090 (PCIe Gen4 x4) + a 60 GB RAM tier: decode 30.8 tok/s, a 4K")
+        S.say("  prompt 590 tok/s; no conversation slots yet (a conversation set aside is not kept); weak at Japanese proper")
+        S.say("  nouns - for Japanese, --model v41 or a Qwen3.8 suits better")
+        if (gpus[0].get("vram_gb") or 0) < 30 or S.ram_gb() < 90:
+            S.warn("Xing4.1-Preview 32G96G is measured on a 32 GB GPU + 94 GB RAM only: with less, more experts come "
+                   "from the SSD (slower)")
     elif model.get("vram_ctx"):
         gb = (model.get("quant_gb") or {}).get(quant, ((model.get("gb_by_quant") or {}).get(quant, model["gb"]),))[0]
         S.ok(f"RAM {S.ram_gb():.0f} GB (the {quant} file, ~{gb:.0f} GB, runs in VRAM: RAM holds the server and the "
@@ -2065,6 +2365,9 @@ def main() -> int:
     mtp = None
     if (model.get("quant_gb") or {}).get(quant, (0, True))[1] is False:
         mtp = side_file(a, repo, DENSE27_MTP, mdir, "the NextN draft block (this file has none)")
+    elif model.get("mtp_file"):   # (a repo that keeps its NextN block in a separate file at the top level, pinned)
+        mtp = side_file(a, repo, model["mtp_file"][0], mdir, "the NextN draft block (a separate file in the repo)",
+                        model["mtp_file"])
     if a.model in ("mimo-9b", "mimo-9b-qsa"):
         mtp = borrowed_mtp(a, MIMO9_MTP_REPO, MIMO9_MTP, mdir, model["title"])
 
@@ -2092,7 +2395,8 @@ def main() -> int:
     extra = dict(hip_extra or {})
     if model["env"]:
         extra["env"] = {**model["env"], **extra.get("env", {})}
-    if a.model in ("qwen38", "glm", "ornith35", "laguna", "ling32air", "gemma4") and S.ram_gb() < 160:
+    if a.model in ("qwen38", "glm", "ornith35", "cyber-tiel-35b", "qwen4-35b", "qwen4-35b-ggml", "laguna", "ling32air",
+                   "gemma4") and S.ram_gb() < 160:
         # the RAM tier the model cards were measured with: 64 GB PC -> 46, 32 GB -> 20, 96 GB -> 60 (the rest for the OS,
         # the page cache - Qwen3.8's PLE table is read from the SSD through it - and the server)
         ram = S.ram_gb()
@@ -2103,7 +2407,7 @@ def main() -> int:
         extra.setdefault("env", {})["STRATA_GLM_RAM_GB"] = str(max(16, round(S.ram_gb()) - 20))
     if a.model == "ernie55":
         extra.setdefault("env", {})["STRATA_GLM_RAM_GB"] = str(ernie_ram_tier(S.ram_gb()))
-    if a.model in ("v41", "hy4", "inkling2small") and S.ram_gb() < 160:
+    if a.model in ("v41", "hy4", "xing41", "inkling2small") and S.ram_gb() < 160:
         # V4.1's (and Hy4's) Engram rows and SSD experts keep the page cache full, and without a cap systemd-oomd stops
         # the server or the session that started it: see v41_ram_tier (60 GB on 94 GB, the cards' value; 89 on 123)
         drafter = (extra.get("env") or {}).get("STRATA_DS4_DSPARK")
@@ -2146,7 +2450,11 @@ def main() -> int:
              else " (Qwen3.8 drafts with its own MTP block from the shards)" if a.model == "qwen38"
              else (" (Qwen3.8-27B drafts with unsloth's separate NextN block, MTP/)" if mtp else
                    " (Qwen3.8-27B drafts with its own NextN block from the file)") if a.model == "qwen38-27b"
-             else f" ({model['title']} drafts with its own NextN block from the file)" if a.model in ORCA27
+             else f" ({model['title']} drafts with its own NextN block from the file)" if a.model in ORCA27 + ("cyber-tiel-35b",)
+                  and a.model != "qwen38-27b-cyber"
+             else " (Qwen3.8-27B-Uncensored-Cyber drafts with the repo's separate NextN block, MTP file beside the GGUF)"
+                  if a.model == "qwen38-27b-cyber"
+             else " (Cyber-Ornith-1.5-9B: no draft block - n-gram drafts)" if a.model == "cyber-ornith-9b"
              else (" (Ternary Bonsai drafts with the MTP block in its PTQ1_0 file)" if quant == "PTQ1_0" else
                    " (Ternary Bonsai Q2_0: no draft block in the file)") if a.model == "bonsai27b"
              else " (Qwen3.5-9B QSA drafts with its own NextN block from the file)" if a.model == "qwen35-9b-qsa"
@@ -2156,6 +2464,7 @@ def main() -> int:
              else " (SenseNova-Loop-9B: no draft block - n-gram drafts)" if a.model == "sensenova-loop-9b"
              else " (Ling-3.2-air: its MTP block drafts opt-in, STRATA_LING_MTP=1 with the pack's nextn.gguf - docs/MANUAL.md)" if a.model == "ling32air"
              else " (Hy4-flash: no drafter yet - the DFly2 drafter is not in the file)" if a.model == "hy4"
+             else " (Xing4.1-Preview: the MTP layer in the file is not used yet)" if a.model == "xing41"
              else " (Raon-1 mini: the repo's DFlash drafter is not used yet)" if a.model == "raon"
              else " (Hy-MT3: no drafter in the files)" if a.model == "hymt3"
              else " (GigaChat4-37B-A4B: the NextN block in the file is not used yet)" if a.model == "giga4"
@@ -2166,6 +2475,8 @@ def main() -> int:
              else ""))
     if a.model == "qwen38":
         dflash_step(a, data, cfg, gpus)
+    if a.model in ("qwen4-35b", "qwen4-35b-ggml"):
+        dflash_q4_step(a, data, cfg, gpus, backend, quant)
     if a.model == "qwen38-27b" or a.model in ORCA27:
         need = dense_need(a.model, ctx, quant)
         resident = bool(gpus) and need is not None and (gpus[0].get("vram_gb") or 0.0) - need >= 1.5
@@ -2200,8 +2511,12 @@ def main() -> int:
         S.say('The memory: "memory": {"id": "<name>", "commit": true} in a chat request reads that memory and writes the '
               f"turn into it; without it the model answers without one (docs/MANUAL.md#{sec})")
     if not model.get("vram_ctx"):   # (a model all in VRAM has no CPU lane or PCIe split to tune)
-        S.say(f"Once, with it stopped: {tools / 'abyss.sh'} --calibrate  tunes the CPU lane / PCIe split for this PC "
-              "(~10-15 minutes; +12% on an RTX 4090, issue #39)")
+        if backend == "hip":
+            S.say(f"Once, with it stopped: {tools / 'abyss.sh'} --bench --deep  measures where a token's time goes and "
+                  "sweeps the PCIe / CPU-lane share for this PC (--calibrate is the CUDA engine's; docs/BENCH.md)")
+        else:
+            S.say(f"Once, with it stopped: {tools / 'abyss.sh'} --calibrate  tunes the CPU lane / PCIe split for this PC "
+                  "(~10-15 minutes; +12% on an RTX 4090, issue #39)")
     return 0
 
 

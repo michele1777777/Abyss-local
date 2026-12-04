@@ -7,6 +7,175 @@ only what changed and starts; the model is not downloaded again.
 Abyss numbers its own releases from v1.1.0 (zephel01/Abyss). v1.0.31 and older below are Project Maya's, which Abyss
 was copied from; DeepSeek V4 support (the `deepseek4` port) came on top of v1.0.31.
 
+## v1.3.247 - 2026-12-04
+
+The HIP (AMD) engine builds again (issue #71). v1.3.245 made the PLE post-ops' `n_embd` a runtime value, and the byte
+counts in `src/kernels/cuda/native_ple_postops.cu` became narrowing `int` -> `size_t` conversions: nvcc warns, hipcc
+(clang) stops with 14 errors. They are computed as `size_t` now. A full HIP build (gfx1201) of v1.3.247 passes; CUDA
+output is unchanged (same arithmetic).
+
+## v1.3.246 - 2026-12-04
+
+Qwen4-35B-A3B decodes with RadixArk's DFlash 2 block drafter
+([RadixArk/Qwen4-35B-A3B-Dflash2](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2), BF16 for SGLang, 0.79 GB;
+its repo names no license): up to 7 drafts a step, checked in one verify window, the target's own tokens kept.
+
+- `tools/q4_dflash2_convert.py` converts the checkpoint to a 0.42 GB Q8_0 GGUF (no torch / safetensors / gguf-py). The
+  drafter: 16 / 2 heads, causal within its block, its 5 taps the hyper-connection mix entering layers 20 / 24 / 28 / 32 /
+  36 (the checkpoint's ids 19-35 are layer outputs) - the streams' mean kept 1.95 drafts a step, the mix 3.60.
+- The engine (`src/core/dflash2.cu`): the head layout and causal flag from the GGUF; the decode cuts each window's width
+  by the drafts' calibrated confidences against measured window times (Qwen3.8-27B's path), and the drafted-vs-plain
+  gate Inkling's DSpark uses rests the drafter where it loses (without the early cut); `STRATA_Q4X_DFLASH_CJK` (0.33)
+  rests it while the answer is mostly kana / CJK.
+- `--model qwen4-35b` / `qwen4-35b-ggml` download it (pinned commit, size + SHA-256), convert it and set
+  `STRATA_Q4X_DFLASH` where the file + drafter fit in one NVIDIA GPU's VRAM (+~0.5 GB); `--no-dflash` takes it out,
+  `--dflash` sets it up anyway.
+- RTX 5090, all in VRAM, 512 greedy tokens, median of 3, n-gram -> DFlash 2: UD-Q4_K_XL code 232.7 -> 374.1 tok/s
+  (+60.8%), after a 4K English prompt 218.3 -> 260.9 (+19.5%), Japanese 222.4 -> 216.3 (-2.8%); UD-IQ2_XXS code
+  250.5 -> 311.4 (+24.3%), 4K 241.0 -> 258.7 (+7.4%), Japanese 257.3 -> 253.7 (-1.4%). Drafts kept a DFlash step: 3.1
+  on code at UD-Q4_K_XL, 1.6 at UD-IQ2_XXS. The same tokens with and without it (greedy; deterministic mode on the 4K
+  prompt; seeded sampling 221.6 -> 260.0 tok/s on code). Qwen3.8-Flash-Next (plain and with its DFlash 2) and Inkling
+  2 Mini answer byte-identically to v1.3.245.
+
+## v1.3.245 - 2026-12-04
+
+The engine runs Qwen4-35B-A3B (beta, text only: Qwen3.8-Flash-Next's `qwen4exp` path at n_embd 2048). Its 11.5 GB
+n-gram (PLE) table is read from the SSD, never VRAM. Setup adds both published layouts, each file pinned to the commit
+checked (sizes and SHA-256):
+
+- `--model qwen4-35b`: unsloth's UD-Q4_K_XL (24.7 GB); `--quant UD-IQ2_XXS` (11.9 GB). Setup downloads shard 1 plus the
+  repo's `engram/` table file in place of shard 2, which holds only the table. `tools/iq_pack.py` finds the table beside
+  shard 1 or in `../engram/` and records it in the pack's `ple_table.txt`.
+- `--model qwen4-35b-ggml`: ggml-org's Q4_K_M (36.0 GB, the table inside as Q5_0, which the engine now reads);
+  `--quant Q8_0` (59.4 GB).
+- RTX 5090, all in VRAM, 4K prompt + 512 greedy, decode median of 3: UD-Q4_K_XL 220.9 tok/s (~25 GB of VRAM),
+  UD-IQ2_XXS 240.5 (~12 GB), Q4_K_M 222.0 (~23 GB).
+- The MTP block is not run yet (n-gram drafts). Qwen3.8-Flash-Next's output is unchanged (bit for bit).
+
+## v1.3.244 - 2026-12-03
+
+`--model qwen38-27b-cyber` also sets up the repo's separate NextN file (`mtp-Qwen3.8-27B-Uncensored-Cyber-Q4_0.gguf`,
+1.68 GB, pinned, size and SHA-256 checked) beside the GGUF and drafts with it. RTX 5090, 32K, 512 tokens, greedy, decode
+code / Japanese: Q4_K_M 73.3 / 71.9 -> 102.8 / 116.0 tok/s, Q8_0 55.6 / 56.5 -> 79.2 / 93.1; 71-74% of the drafts accepted,
+the same output as without; +0.4 GB of VRAM. Rerun the setup to add it (the model is not downloaded again).
+
+## v1.3.243 - 2026-12-03
+
+Setup adds three security models from Hugging Face, each file pinned to the commit checked (sizes and SHA-256), and the
+engine reads MoE files that keep `ssm_alpha` / `ssm_beta` in F32 (until now only dense ones; files that worked before
+take the same path as before).
+
+- `--model cyber-tiel-35b`: peculiar-ragdoll's Cyber-Tiel-Coder-35B-A3B (MIT), UD-Q4_K_XL (22.7 GB); `--quant UD-IQ3_XXS`
+  (13.6 GB, a 16 GB GPU). Its NextN drafter from the file.
+- `--model qwen38-27b-cyber`: philbert440's Qwen3.8-27B-Uncensored-Cyber (Apache-2.0), Q4_K_M (19.0 GB); `--quant Q8_0`
+  (28.6 GB). Text only, n-gram drafts (the repo's NextN block is a separate file, not set up yet).
+- `--model cyber-ornith-9b`: mradermacher's imatrix GGUFs of Cyber-Ornith-1.5-9B-OBLITERATED (Apache-2.0), i1-Q4_K_M
+  (5.6 GB); `--quant i1-Q6_K` (7.4 GB). An 11 GB+ GPU.
+- RTX 5090, 32K, 512 tokens, greedy, one run each, decode tok/s code / Japanese: Tiel UD-Q4_K_XL 344.6 / 326.6,
+  UD-IQ3_XXS 362.9 / 317.5 (81% of the NextN drafts accepted); Qwen3.8-27B-Cyber Q4_K_M 73.3 / 71.9, Q8_0 55.6 / 56.5;
+  Cyber-Ornith-9B i1-Q4_K_M 221.6 / 240.5, i1-Q6_K 178.9 / 207.6.
+- Abyss's 30-question security set through the server (default guards, the setup's sampling, seed 1, up to 8K tokens):
+  Tiel 30 / 30, Qwen3.8-27B-Cyber 30 / 30 (5,003 tokens on average, 5 answers ran to 8K), Cyber-Ornith-9B 24 / 30 (the CWE
+  named in 7 of 12 code reviews); no refusals in any.
+
+## v1.3.242 - 2026-12-03
+
+Setup adds three more sizes of sergiogmn's Inkling 2 Mini Cyber and Jackrong's Inkling 2 Mini DSFlash (Apache-2.0,
+experimental: a LoRA fine-tune on DeepSeek V4.1 Flash 1017 / V4 Pro reasoning traces, merged into BF16; its card:
+MMLU-Pro STEM 92.47% against the original's 92.20%). Every file pinned to the commit checked (sizes and SHA-256); images
+through the pinned ggml-org encoder, unsloth's DSpark drafter where it fits. The engine is the same as v1.3.240.
+
+- `--model inkling2mini-cyber --quant AP-Q3_K_XL` (13.6 GB, a 16 GB GPU), `Q6_K` (24.7 GB) or `Q8_0` (27.8 GB); IQ4_NL
+  stays the default.
+- `--model inkling2mini-dsflash`: its Q4_K_M (17.5 GB); `--quant Q6_K` (23.5 GB). Its card's sampling (temperature 1.0,
+  top_k off).
+- RTX 5090, 32K, 512 tokens, greedy, one run each, decode tok/s code / Japanese: Cyber AP-Q3_K_XL 201.3 / 201.4, Q6_K
+  171.6 / 174.0, Q8_0 163.9 / 166.4 (Q6_K / Q8_0 99.3-99.5% from VRAM); DSFlash Q4_K_M 215.5 / 215.3, Q6_K 181.4 / 183.3.
+  With sampling (two seeds, 2,048 tokens) all five answered the Japanese prompt in Japanese both times (Cyber without a
+  thinking part, DSFlash after one).
+
+## v1.3.241 - 2026-12-02
+
+Setup adds Aikimi's Inkling 2 Mini Abliterated JP (Apache-2.0, a test version): huihui-ai's abliterated Inkling 2 Mini
+with the final norm and 1,008 output-vocabulary rows retuned for Japanese by its maker (its card: Japanese PPL -12.1% on
+UD-Q4_K_XL, refusals as huihui-ai's). Two of its files pinned to the commit checked (sizes and SHA-256); images through
+the pinned ggml-org encoder, unsloth's DSpark drafter where it fits. The engine is the same as v1.3.240.
+
+- `--model inkling2mini-jp`: its UD-Q4_K_XL (17.6 GB, the card's reference); `--quant UD-Q3_K_XL` (13.6 GB) for a
+  16 GB GPU.
+- RTX 5090, all in VRAM, 32K, 512 tokens, greedy, one run each, decode tok/s code / Japanese: UD-Q4_K_XL 194.9 / 194.9,
+  UD-Q3_K_XL 201.2 / 201.4. With the setup's sampling (two seeds, 2,048 tokens) UD-Q4_K_XL answered the Japanese prompt
+  in Japanese both times after an English thinking part; UD-Q3_K_XL once (the other was still thinking at 2,048).
+
+## v1.3.240 - 2026-12-02
+
+The engine runs XingChen-AGI's Xing4.1-Preview (Apache-2.0, 285B with 17B active; GGUF architecture `deepseek32`,
+DeepSeek V3.2's shape: 45 MLA layers with a DSA indexer, 256 experts top 8 plus a shared one), and setup installs our
+32G96G for it (beta, NVIDIA only, one GPU, text only, 32K context). Other models' answers are the same as v1.3.239.
+
+- `--model xing41`: zephel01/Xing4.1-Preview-32G96G-GGUF, 91.9 GB in 2 shards, made from the official FP8 checkpoint
+  upcast to BF16: IQ2_XS routed experts on all 42 MoE layers with our imatrix (421,888 tokens, mostly Japanese chats in
+  Xing's template + en / zh / ja / code / math), the rest Q8_0; the MTP layer is in the file but not used yet.
+- The engine: the token path and a batched prompt path, the indexer's top 2,048 past 2,048 positions, an MLA layer
+  keeps only its latent rows (no V cache). Against a float64 reference of the model's math on a 4-layer Q8_0 test
+  file: KL 0.00017 (English / Japanese / code prompts, both paths).
+- RTX 5090 (PCIe Gen4 x4), RAM tier 60 GB, iGPU lane off, 4K prompt + 512 greedy tokens, 3 runs: decode 30.8 tok/s,
+  the prompt 590 tok/s (medians; every expert fits the VRAM pool and the RAM tier). A 32K prompt, one run: decode
+  16.7 tok/s, the prompt 1,226 tok/s.
+- Built for coding and agents (the maker's SWE-Bench Pro V2 Hard51 74.5; our 5 small code tasks all right). Weak at
+  Japanese proper nouns: 8 of our 12 Japanese facts (the Q8_0 master 11); for Japanese, V4.1 or Qwen3.8 suit better.
+- Not yet: tool calls (the model's `<tool_call>` form is not read into OpenAI / Anthropic calls), the MTP drafter,
+  conversation slots (one conversation at a time), images, AMD.
+- Abyss-tools (`abyss.sh`, `common.sh`, its README) is in English, its Japanese README beside it as `README.ja.md`;
+  English is the default for docs, each `*.ja.md` linked both ways, checked by `tools/test_docs_pairs.py` (#70, thanks
+  dannybastos).
+- docs/amd: on Arch Linux rocWMMA is a separate package (`sudo pacman -S rocwmma`) (#69, thanks dannybastos).
+
+## v1.3.239 - 2026-12-02
+
+A prompt read that is stopped part way (the client gone, often a timeout it retries) keeps what it read, and a longer
+kept conversation is no longer hidden by a short one; Abyss-tools finds the AMD engine (PR #68). Answers are the same.
+
+- A batched prompt read cancelled between chunks becomes the conversation the next request continues from, so the same
+  prompt sent again reads only the rest. RTX 5090, a 90K prompt stopped at 85,535 tokens and sent again: GLM-5.3-Flash
+  Maya-S-v2 39.7 -> 11.1 s, DeepSeek V4 Flash 0731 UD-Q2_K_XL 33.9 -> 10.4 s, with the answer of an uninterrupted read.
+  The split pipeline (it stops mid-chunk), V4.1's prompt skip and the append window keep the conversation the request
+  started from, as before.
+- A short conversation left in the model that begins the prompt no longer hides a kept one that covers at least
+  `STRATA_GLM_SLOT_MIN` (1024) tokens more: that one is taken back. GLM, a 32K fourth turn after the first turn was sent
+  again: 12.9 -> 9.4 s (30K tokens back from disk in 0.1 s). GLM, Qwen3.8 and Inkling 2 keep conversations.
+- Uninterrupted requests give the same answers as v1.3.238 (GLM and V4, every request of the test sessions, md5).
+- Abyss-tools (`ops/abyss-tools/abyss.sh`): finds the engine in `build-hip/` and rebuilds it (Makefiles too), shows its
+  HIP arch, and passes `--calibrate`, `--gpu-tune`, `--bench`, `--check` and `--terminal` to `abyss.py`, so the
+  `--calibrate` the setup suggests runs instead of printing the usage (NVIDIA too). With `--backend hip` the setup
+  suggests `--bench --deep` (`--calibrate` is the CUDA engine's). Thanks to @dannybastos (#68).
+
+## v1.3.238 - 2026-12-01
+
+Setup adds Ora Computing's Inkling 2 Mini (Apache-2.0; its own low-bit mixes of the original), its two files pinned to
+the commit checked (sizes and SHA-256). Images through the pinned ggml-org encoder, unsloth's DSpark drafter where it
+fits. The engine is the same as v1.3.235.
+
+- `--model inkling2mini-ora`: its 2.6bpw (8.4 GB); `--quant 2.4bpw`: 7.8 GB. For an 8-12 GB GPU.
+- RTX 5090, all in VRAM, 32K, 512 tokens, greedy, one run each, decode tok/s code / Japanese: 2.6bpw 217.1 / 216.6,
+  2.4bpw 222.2 / 221.9; the VRAM capped at 8 GB 158.0 / 178.7 and 168.2 / 191.9.
+- KL against Abyss's run of the ggml-org Q8_0: 0.100 / 0.134 (unsloth's UD-IQ2_XXS, 8.5 GB, 0.078 in the same runs).
+  Unmodified llama.cpp against the same Q8_0: 0.094 / 0.124, with ISTA-DASLab's GSQ-RCO IQ3_S at 0.043 (Abyss 0.040),
+  so the gap is the files'.
+  With the setup's sampling the 2.4bpw answered the Japanese prompt in Japanese with both seeds, the 2.6bpw with one
+  (the other was still in its English thinking at 2,048 tokens).
+
+## v1.3.237 - 2026-12-01
+
+Setup adds huihui-ai's abliterated Inkling 2 Mini (Apache-2.0; refusals removed by its maker in layers 8-12's
+attention, the experts untouched), two of its files pinned to the commit checked (sizes and SHA-256). Images through
+the pinned ggml-org encoder, unsloth's DSpark drafter where it fits. The engine is the same as v1.3.235.
+
+- `--model inkling2mini-huihui`: its ggml-org IQ4_NL (17.6 GB).
+- `--model inkling2mini-huihui-gsq`: its ISTA-DASLab GSQ-RCO IQ3_S (11.4 GB) for a 12-16 GB GPU.
+- RTX 5090, all in VRAM, 32K, 512 tokens, greedy, one run each, decode tok/s code / Japanese: IQ4_NL 199.7 / 199.5,
+  GSQ-RCO 197.6 / 198.6. With the setup's sampling both answered the Japanese prompt in Japanese (two seeds each).
+
 ## v1.3.236 - 2026-12-01
 
 Setup adds four Inkling 2 Mini derivatives (all Apache-2.0, the same `inkling2_loop` layout, one file each pinned to the

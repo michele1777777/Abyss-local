@@ -562,6 +562,7 @@ struct Glm5Model::FastState {
         GatedNorm gn[4], gn_qa, gn_kva;
         WSlot gi_iqb, gi_ik, gi_iproj;
         const float* gi_ikn = nullptr;
+        const float* gi_iknb = nullptr;   // (ds32: the indexer's key LayerNorm bias [idx_key])
         // EXL3 (an exl3.txt pack): the routed experts' blob layout, and the indexer's q_b when it is an EXL3 matrix
         bool exl3 = false;
         strata::kernels::exl3::ExpertLayout xl;
@@ -630,6 +631,7 @@ struct Glm5Model::FastState {
     // position (the n-gram hash reads the two before), the gathered rows (pinned / device / q8_1), the projections,
     // the normalized rows' history (9 rows a channel, row-fastest) and the postops' scratch
     std::unique_ptr<strata::kernels::PleTable> ple;
+    strata::kernels::PleConsts ple_c{};   // the hash constants (the GGUF's, else Flash-Next's)
     std::vector<int32_t> ple_toks;
     bool ple_issued = false;
     // STRATA_Q4X_PLE_SPEC: the next token's rows prefetched as soon as this token is known (the greedy guess = it);

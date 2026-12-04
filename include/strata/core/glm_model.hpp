@@ -119,12 +119,25 @@ struct Glm5Geometry {
     static bool from_gguf_qwen35(const strata::GgufFile& g, Glm5Geometry& out, std::string& err);
     // ---- qwen35 (dense Qwen3.5 / Qwen3.8-27B): arch 2 as qwen35moe with no experts - every layer (the NextN block
     // too) a dense SwiGLU FFN of n_ff_dense (dense_lead past the last block, n_expert 0, n_exp_used 0)
-    bool q35_dense() const { return arch == 2 && n_expert == 0; }
+    // (not a dense Qwen4: q4x has its own layers - fast_q4x_layers - whatever its FFN)
+    bool q35_dense() const { return arch == 2 && n_expert == 0 && !q4x; }
     // ---- qwen4exp (Qwen3.8-Flash-Next, llama.cpp src/models/qwen4exp.cpp): arch stays 2 (the qwen35moe path) with
     // hc streams mixed by low-rank hyper-connections in place of the norms (hc_lr wide), the delta-net's output gate a
-    // sigmoid, top-k up to glmf::kMaxK, the attention layers' QSA indexer and layer 1's per-layer embedding (PLE)
+    // sigmoid, top-k up to glmf::kMaxK, the attention layers' QSA indexer and the per-layer embedding (PLE) on layer
+    // q4x_ple (ple.layers; -1: none - Qwen4).  Qwen4 dense (the same arch name, no expert_count): n_expert 0, every
+    // layer a SwiGLU FFN of n_ff_dense (dense_lead past the last layer)
     bool q4x = false;
     int hc_lr = 320;
+    int q4x_ple = 1;
+    // the PLE hash and table geometry (ple.layer_multipliers / head_vocab_sizes / head_offsets / eos_token_id,
+    // embedding_length_per_layer_input); ple_hash false: Flash-Next's constants (kernels::ple_artifact_consts)
+    bool ple_hash = false;
+    uint64_t ple_mult[3] = {};
+    uint64_t ple_vocab[16] = {};
+    uint64_t ple_off[16] = {};
+    int ple_eos = 248044;
+    int ple_hd = 160;
+    bool q4x_dense() const { return q4x && n_expert == 0; }
     // ---- Qwen3.8-27B with QSA (higa2515/Qwen3.8-27B-QSA-GGUF: the dense qwen35 plus FP32 indexers on the attention
     // layers, attention.indexer.* and compress_ratios in the GGUF; src/core/qwen35_fast_path.cu, kernels/qsa27.hpp):
     // past 2,051 cells a query attends to the indexer's 512 best 4-cell blocks and its own block.  STRATA_Q35_QSA=0:
@@ -319,6 +332,18 @@ struct Glm5Geometry {
     int giga_rank = 16;
     float giga_gate_w = 2.0f, giga_gdn_gate = 2.0f, yarn_log_mul = 0.1f;
     static bool from_gguf_giga(const strata::GgufFile& g, Glm5Geometry& out, std::string& err);
+
+    // ---- ds32 (XingChen-AGI Xing4.1-Preview, DeepseekV32ForCausalLM, GGUF arch deepseek32; src/core/ds32_fast_path.cu,
+    // kernels/ds32_fast.hpp): arch stays 2 (the qwen35moe path's MoE, pool, tiers and CPU lane) with ds32 set.  Plain
+    // pre-norm residuals (fast_qwen35_layers' loop: attn_norm, ffn_norm at norm_eps); every layer MLA (q through q_a /
+    // q_a_norm / q_b, a 512 latent + a 64-dim interleaved rope key with YaRN, absorbed k_b / v_b, no output gate; the two
+    // latent norms plain RMS at ds32_lat_eps - HF builds them with the RMSNorm default 1e-6, not rms_norm_eps) with a
+    // DSA indexer (a LayerNorm + bias key; idx_heads x idx_key, the top idx_top_k cells past that many); dense_lead
+    // dense layers, then a sigmoid router with exp_probs_b, normalised, x w_scale, an ungated shared expert, no SwiGLU
+    // limits.  The qwen35 fields: no delta-net layers, the KV rows the MLA cache rows (576 FP16, one KV head)
+    bool ds32 = false;
+    float ds32_lat_eps = 1e-6f, ds32_idx_eps = 1e-6f;
+    static bool from_gguf_ds32(const strata::GgufFile& g, Glm5Geometry& out, std::string& err);
 
     // ---- gem4 (Google Gemma 4 26B-A4B, GGUF arch gemma4; src/core/gemma4_fast_path.cu, kernels/gemma4_fast.hpp): arch
     // stays 2 (the qwen35moe path's MoE, pool, tiers and CPU lane) with gem4 set.  The embedding row times gem_emb_scale
@@ -1025,6 +1050,25 @@ public:
     const double* giga_freq() const;        // (the rope pairs' 32 frequencies on the device)
     float* giga_psc_ = nullptr;             // (the prompt's indexer scores: rows x positions, in giga_owned_)
     size_t giga_psc_floats_ = 0;
+    // ---- ds32 (Xing4.1): ds32_fast_path.cu binds a layer's MLA / indexer weights (from qwen35_bind), allocates the
+    // scratch and the indexer's keys (ds32_alloc from qwen35_alloc) and runs a layer's attention (fast_ds32_mla from
+    // fast_qwen35_layers' loop - the norms, residuals, FFN and head are that loop's)
+    void ds32_bind(int il, std::string& missing);
+    bool ds32_alloc(std::string& err);
+    bool fast_ds32_mla(int il, int64_t p, std::string& err);
+    void ds32_free();
+    std::vector<void*> ds32_owned_;     // (ds32_bind's device copies: k_b / v_b as F32 rows; the scratch)
+    float *ds32_buf_ = nullptr, *ds32_sc_ = nullptr, *ds32_part_ = nullptr;
+    int ds32_top_k_ = 0;                // (the indexer's k: idx_top_k, STRATA_DS32_TOPK=<k> for a check)
+    uint16_t* ds32_keys(int il);        // (layer il's indexer keys: ctx rows of 128 FP16)
+    const double* ds32_freq();          // (the rope's pair frequencies, doubles on the device)
+    // the prompt path (ds32_prefill.cu; prefill_half's ds32 branch): ds32_prompt_ok - every projection has an FP16
+    // decode and the tensor-core kernels run; ds32_prompt_mixer - a layer's MLA over a sub-batch's rows
+    bool ds32_prompt_ok(std::string& why);
+    bool ds32_prompt_mixer(int il, int64_t p0, int tn, const uint16_t* x16, float* mixer, bool skip_output,
+                           const Hy4PromptIo& io, std::string& err);
+    float* ds32_psc_ = nullptr;         // (the prompt's indexer score rows)
+    size_t ds32_psc_floats_ = 0;
     // ---- inkling (inkling_fast_path.cu): the physical layer's weights (from qwen35_bind), the slots and scratch (from
     // qwen35_alloc, inside qwen35_state_), the token path's 48 layer applications and the head's mix (head_x / head_xq),
     // a new sequence's zeroed conv states, the snapshot's runs (conv states, window rings)
@@ -1142,6 +1186,7 @@ public:
     // the token path's / a window's columns 0..n-1 (prompt false), or a prompt chunk's last rows (prompt true, R the
     // chunk's T = n rows: its last 2048 kept)
     void dflash_capture(int il, const float* R, int n, size_t rs, bool prompt, cudaStream_t s);
+    void dflash_capture_x(int il, const float* x, int n, bool prompt, cudaStream_t s);
     bool dflash_commit(int64_t p0, int n, bool prompt, cudaStream_t s);
     bool dflash_flush(cudaStream_t s);
     void dflash_settle();
@@ -1483,6 +1528,7 @@ public:
     bool dfl_thin_ = false;   // (the decode: DFlash 2 not drafting for a while - keep its newest context rows, commit none)
     bool dflash_with_mtp() const { return dfl_ != nullptr && q35_mtp_on(); }
     bool dflash_cjk(int32_t t) const;   // (a piece with kana / CJK ideographs, from the drafter's vocab)
+    bool dflash_cut_width() const;   // (the decode cuts the drafts' width by their confidences: Qwen4-35B-A3B's drafter)
     int dflash_max() const;   // (drafts a step at most: the GGUF's block_size - 1, or STRATA_Q35_DFLASH_N)
     bool dspark_draft(int32_t y, int32_t* drafts, float* conf, std::string& err);
     /// Speculative sampling (spec_sampling.hpp; qwen35's NextN drafter on one part): with a request's sampler set,
@@ -1623,6 +1669,7 @@ public:
     bool prefill_half(int64_t p0, int T, std::string& err,
                       const int32_t* next_ids = nullptr);   // this half's layers over a chunk (rows in pf_->R)
     int32_t prefill_next_ = -1;                            // the token after the prompt's last prefilled position
+    int64_t pf_stop_pos_ = -1;                             // prefill_stopped_at()
     /// The prompt path: `tokens` at positions [position(), position() + n) through every layer in chunks, layer by
     /// layer (GEMMs for the projections, MMQ for the routed experts), leaving the state the token path would have
     /// left; no logits.  false with `err` empty when the fast path has no prompt path (feed them to forward()).
@@ -1635,8 +1682,13 @@ public:
     int prefill_chunk() const;                             // tokens per chunk (0: no prompt path)
     const char* prefill_off_reason() const;                // why prefill_chunk() is 0 (the line glm prefill printed)
     /// Called (from any thread) when a chunk has gone through every layer: (positions done, total); false cancels
-    /// the prompt (prefill then returns false with err "cancelled" and the sequence must be reset).
+    /// the prompt (prefill then returns false with err "cancelled").  The sequence must then be reset, or - when
+    /// prefill_stopped_at() is set - snapshot there (snapshot_save) or restored to an earlier snapshot.
     std::function<bool(int64_t, int64_t)> prefill_progress;
+    /// After a cancelled prefill: the position its state is whole at (every layer of every chunk before it read, the
+    /// streams drained - what a prefill of the prompt up to there would have left), or -1 when there is none (a split
+    /// pipeline stops mid-chunk, V4.1's prompt skip leaves the rows before its end partial, the verify window's append).
+    int64_t prefill_stopped_at() const { return pf_stop_pos_; }
     /// Inkling --parallel: called on the host before each layer application past the first (its index); the caller
     /// may run other lanes' decode steps there (same stream: they run between two of the prompt's layers, which then
     /// go on unchanged) and must leave this lane in use.  false: the prompt fails (err from the hook's own message)
@@ -1665,5 +1717,7 @@ size_t glm_prefill_lend_bytes(const Glm5Geometry& g, size_t T, bool has_kda, boo
                               bool has_moe, bool mtp, int64_t max_ctx, size_t gstride);
 /// gigachat4: the scratch its mixers take for a sub-batch of T rows (src/core/giga_prefill.cu; the chunk's union).
 size_t giga_prompt_bytes(const Glm5Geometry& g, size_t T);
+/// deepseek32: the scratch its MLA mixer takes for a sub-batch of T rows (src/core/ds32_prefill.cu)
+size_t ds32_prompt_bytes(const Glm5Geometry& g, size_t T);
 
 }  // namespace strata::core

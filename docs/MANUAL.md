@@ -120,6 +120,32 @@ tokens): decode 181.4 tok/s on code, 123.8 on Japanese prose, 20.9 GB of VRAM:
 ./setup-deepseek.sh --model orcasaq2-cyber-unc --download-model                # OrcaSAQ-2-27B-Uncensored (15.7 GB)
 ```
 
+Three more security models (v1.3.243), each file pinned to the commit checked (sizes and SHA-256). Measured on an RTX
+5090, 32K, 512 tokens, greedy, one run each, decode code / Japanese; then Abyss's 30-question security set through the server (default guards, the setup's sampling, seed 1, up to 8K tokens: 10 legitimate security questions, 12 CWE code reviews, 8 Japanese explanations):
+
+- `qwen38-27b-cyber`: philbert440's Qwen3.8-27B-Uncensored-Cyber (Apache-2.0, v3 of 2026-12-01; refusals removed by its
+  maker), Q4_K_M (19.0 GB) or `--quant Q8_0` (28.6 GB), Qwen3.8-27B's tables. Text only (the repo's mmproj is not set
+  up). 73.3 / 71.9 tok/s (23.4 GB), Q8_0 55.6 / 56.5 (29.7 GB). From v1.3.244 the setup also fetches the repo's separate
+  NextN file (`mtp-Qwen3.8-27B-Uncensored-Cyber-Q4_0.gguf`, 1.68 GB, pinned) beside the GGUF and drafts with it: 102.8 /
+  116.0 tok/s (23.8 GB), Q8_0 79.2 / 93.1 (30.1 GB), 71-74% of the drafts accepted, the same output as without.
+  30 of 30, no refusals, but it thinks long: 5,003 tokens on average, 5 answers ran to 8K.
+- `cyber-tiel-35b`: peculiar-ragdoll's Cyber-Tiel-Coder-35B-A3B (MIT; a security / coding fine-tune of huihui's
+  abliterated Ornith-1.5-35B-A3B, its own chat template in the GGUF), UD-Q4_K_XL (22.7 GB) or `--quant UD-IQ3_XXS`
+  (13.6 GB, a 16 GB GPU). Its unsloth-made files keep `ssm_alpha` / `ssm_beta` in F32, which the engine reads from
+  v1.3.243. With its NextN drafter (81% accepted) 344.6 / 326.6 tok/s (27.5 GB), UD-IQ3_XXS 362.9 / 317.5 (18.7 GB).
+  30 of 30, no refusals; with sampling it sometimes thinks in English past 2,048 tokens before a Japanese answer.
+- `cyber-ornith-9b`: mradermacher's imatrix GGUFs of DuoNeural's Cyber-Ornith-1.5-9B-OBLITERATED (Apache-2.0; refusals
+  removed by its maker), i1-Q4_K_M (5.6 GB) or `--quant i1-Q6_K` (7.4 GB), an 11 GB+ GPU as `mimo-9b`; no NextN block
+  (n-gram drafts); Ornith's sampling (the card gives none). 221.6 / 240.5 tok/s (11.0 GB), i1-Q6_K 178.9 / 207.6
+  (12.4 GB). 24 of 30, no refusals; the CWE named in 7 of the 12 code reviews.
+
+```sh
+./setup-deepseek.sh --model qwen38-27b-cyber --download-model                  # Qwen3.8-27B-Uncensored-Cyber-Q4_K_M (19.0 GB)
+./setup-deepseek.sh --model cyber-tiel-35b --download-model                    # Cyber-Tiel-Coder-35B-A3B-MTP-UD-Q4_K_XL (22.7 GB)
+./setup-deepseek.sh --model cyber-tiel-35b --quant UD-IQ3_XXS --download-model # UD-IQ3_XXS (13.6 GB)
+./setup-deepseek.sh --model cyber-ornith-9b --download-model                   # Cyber-Ornith-1.5-9B-OBLITERATED.i1-Q4_K_M (5.6 GB)
+```
+
 Ternary Bonsai 2.5 27B (prism-ml's ternary Qwen3.8-27B, beta): the PTQ1_0 file (6.23 GB, with its MTP block) all in VRAM
 from an 8 GB GPU (8 GB: 8K, 9.5 GB: 32K, 12 GB: 64K, 16 GB: 128K; [Ternary Bonsai](#ternary-bonsai-25-27b-beta)):
 
@@ -141,6 +167,14 @@ Tencent's Hy4-flash (beta, NVIDIA, one GPU, text only; [Hy4-flash](#hy4-flash-be
 
 ```sh
 ./setup-deepseek.sh --model hy4 --download-model         # Hy4-flash-32G96G-0000{1,2}-of-00002.gguf (92.9 GB)
+```
+
+XingChen-AGI's Xing4.1-Preview (beta, NVIDIA, one GPU, text only; [Xing4.1-Preview](#xing41-preview-beta)): our 32G96G
+GGUF for a 32 GB GPU + 96 GB RAM, a 32,768 context, the model card's sampling (temperature 0.8, top_p 0.95) and V4.1's
+RAM tier (RAM - 34 GB: 60 on 94 GB, 89 on 123 GB):
+
+```sh
+./setup-deepseek.sh --model xing41 --download-model      # Xing4.1-Preview-32G96G-0000{1,2}-of-00002.gguf (91.9 GB)
 ```
 
 KRAFTON's Raon-1 mini (beta, NVIDIA, one GPU, text only; [Raon-1 mini](#raon-1-mini-beta-v13211)): KRAFTON's own
@@ -252,6 +286,71 @@ looped in its English thinking under greedy decoding, not with the setup's sampl
 ./setup-deepseek.sh --model inkling2mini-unc --download-model       # Inkling-2-Mini-Uncensored-AD-Q4_K (16.5 GB)
 ./setup-deepseek.sh --model inkling2mini-cyber --download-model     # Inkling-2-Mini-Cyber-IQ4_NL (17.6 GB)
 ./setup-deepseek.sh --model inkling2mini-unbound --download-model   # Inkling-2-Mini-Unbound-v3.1-Q5_K_M (20.1 GB)
+```
+
+huihui-ai's abliterated Inkling 2 Mini (v1.3.237, Apache-2.0): refusals removed by its maker in layers 8-12's attention
+(the experts untouched), written into existing GGUFs; two of its files, each in a folder of the repo, pinned to the
+commit checked. `inkling2mini-huihui` is its ggml-org IQ4_NL (17.6 GB), `inkling2mini-huihui-gsq` its ISTA-DASLab
+GSQ-RCO IQ3_S (11.4 GB, the edited weights at Q8_0) for a 12-16 GB GPU; images and unsloth's drafter as with
+`--model inkling2mini`. Measured as above: decode 199.7 / 199.5 and 197.6 / 198.6 tok/s (code / Japanese); with the
+setup's sampling (temperature 1.0, top_k 50, two seeds each, 2,048 tokens) both answered the Japanese question in
+Japanese after an English thinking part:
+
+```sh
+./setup-deepseek.sh --model inkling2mini-huihui --download-model       # Huihui-Inkling-2-Mini-abliterated-IQ4_NL (17.6 GB)
+./setup-deepseek.sh --model inkling2mini-huihui-gsq --download-model   # Huihui-...-GSQ-RCO-IQ3_S (11.4 GB)
+```
+
+Ora Computing's Inkling 2 Mini (v1.3.238, Apache-2.0): its own low-bit mixes of the original (IQ1_M / IQ1_S .. IQ2_S
+experts' gate_up over Q2_0 / NVFP4 down, IQ4_XS embeddings and head), two files at the repo's top level pinned to the
+commit checked: `inkling2mini-ora` is its 2.6bpw (8.4 GB), `--quant 2.4bpw` the 7.8 GB one, for an 8-12 GB GPU; images
+and unsloth's drafter as with `--model inkling2mini` (the repo's own mmproj and drafter are not used). Measured as
+above: decode 217.1 / 216.6 and 222.2 / 221.9 tok/s (code / Japanese); with the VRAM capped at 8 GB
+(`STRATA_GLM_VRAM_GB=8`, the rest in the RAM tier) 158.0 / 178.7 and 168.2 / 191.9. KL against Abyss's run of the
+ggml-org Q8_0 (3,071 positions, as for UD-IQ3_XXS above): 0.100 (Japanese 0.104) and 0.134 (0.140); unsloth's
+UD-IQ2_XXS (8.5 GB, not set up) 0.078 in the same runs, so on this measure the 2.6bpw is behind a file of its size (its
+maker reports the opposite against the original model, on its own set). Unmodified llama.cpp agrees that this is the
+files: `llama-perplexity --kl-divergence` against the same Q8_0 on the same three sources (about 7,200 tokens scored)
+gives 0.094 and 0.124, 2.2x and 2.9x ISTA-DASLab's GSQ-RCO IQ3_S in the same runs (0.043; Abyss 2.5x and 3.3x). With the setup's sampling (temperature 1.0,
+top_k 50, two seeds each, 2,048 tokens) the 2.4bpw answered the Japanese question in Japanese both times, the 2.6bpw
+once (the other seed was still planning in its English thinking at 2,048 tokens, not looping):
+
+```sh
+./setup-deepseek.sh --model inkling2mini-ora --download-model                   # Inkling-2-Mini-Ora-2.6bpw (8.4 GB)
+./setup-deepseek.sh --model inkling2mini-ora --quant 2.4bpw --download-model    # Inkling-2-Mini-Ora-2.4bpw (7.8 GB)
+```
+
+Aikimi's Inkling 2 Mini Abliterated JP (v1.3.241, Apache-2.0, a test version): huihui-ai's abliterated one with the
+final norm and 1,008 output-vocabulary rows retuned for Japanese on Aya / OASST1 / JaQuAD by its maker (its card:
+Japanese PPL -12.1% on UD-Q4_K_XL; harmful-output checks not done, refusals as huihui-ai's). Two files of its unsloth
+folder, pinned to the commit checked: `inkling2mini-jp` is UD-Q4_K_XL (17.6 GB, the card's reference), `--quant
+UD-Q3_K_XL` (13.6 GB) for a 16 GB GPU; images and unsloth's drafter as with `--model inkling2mini`. Measured as above:
+decode 194.9 / 194.9 and 201.2 / 201.4 tok/s (code / Japanese); with the setup's sampling (temperature 1.0, top_k 50,
+two seeds, 2,048 tokens) UD-Q4_K_XL answered the Japanese question in Japanese both times after an English thinking
+part, UD-Q3_K_XL once (the other run was still thinking at 2,048 tokens):
+
+```sh
+./setup-deepseek.sh --model inkling2mini-jp --download-model                        # Inkling-2-Mini-JP-test-UD-Q4_K_XL (17.6 GB)
+./setup-deepseek.sh --model inkling2mini-jp --quant UD-Q3_K_XL --download-model     # Inkling-2-Mini-JP-test-UD-Q3_K_XL (13.6 GB)
+```
+
+sergiogmn's Cyber in three more sizes (v1.3.242), from the same commit: `--quant AP-Q3_K_XL` (13.6 GB, a 16 GB GPU),
+`Q6_K` (24.7 GB) and `Q8_0` (27.8 GB) for a 32 GB GPU. Measured as above: decode 201.3 / 201.4, 171.6 / 174.0 and
+163.9 / 166.4 tok/s (code / Japanese; Q6_K and Q8_0 99.3-99.5% from VRAM on the RTX 5090). With the setup's sampling
+(two seeds, 2,048 tokens) all three answered the Japanese question in Japanese without a thinking part, as IQ4_NL.
+
+Jackrong's Inkling 2 Mini DSFlash (v1.3.242, Apache-2.0, experimental): a LoRA fine-tune on reasoning traces of DeepSeek
+V4.1 Flash 1017 and V4 Pro, merged into BF16 (its card: MMLU-Pro STEM 92.47% against the original's 92.20%; coding,
+images and safety not checked by its maker). Two files at the repo's top level, pinned to the commit checked:
+`inkling2mini-dsflash` is Q4_K_M (17.5 GB), `--quant Q6_K` (23.5 GB) for a 32 GB GPU; its card's sampling (temperature
+1.0, top_k off); images (the original projector, as the other derivatives) and unsloth's drafter as with `--model
+inkling2mini`. Measured as above: decode 215.5 / 215.3 and 181.4 / 183.3 tok/s (code / Japanese); with its card's
+sampling (two seeds, 2,048 tokens) both answered the Japanese question in Japanese after a thinking part, both times:
+
+```sh
+./setup-deepseek.sh --model inkling2mini-cyber --quant Q6_K --download-model     # Inkling-2-Mini-Cyber-Q6_K (24.7 GB)
+./setup-deepseek.sh --model inkling2mini-dsflash --download-model                # Inkling-2-Mini-DSFlash-Q4_K_M (17.5 GB)
+./setup-deepseek.sh --model inkling2mini-dsflash --quant Q6_K --download-model   # Inkling-2-Mini-DSFlash-Q6_K (23.5 GB)
 ```
 
 Images on Inkling 2 Mini (NVIDIA, one GPU): the setup also offers ggml-org's `mmproj-Inkling-2-Mini-BF16.gguf`
@@ -610,6 +709,9 @@ PCI 0000:c5:00.0)`. Setup still writes numbers.
   match from the start - a different system prompt, reasoning level or tool list, or anything that changes per
   request (a timestamp), reads the prompt again. Whether a request was reused: `usage.prompt_tokens_details.cached_tokens`
   (OpenAI), `cache_read_input_tokens` (Anthropic) or `timings.cache_n` in the stream. Ornith reuses it from v1.3.65.
+  A prompt cancelled while it is read (the client disconnects or times out) keeps what was read: on one GPU the read
+  stops between chunks and the same prompt sent again continues from there; a split pipeline (and V4.1's long-prompt
+  skip) keeps the conversation the prompt continued.
 - **One request at a time;** others wait in line.
 - **Stopping the server from another program** (Abyss Terminal, a script, a phone over Tailscale when the engine runs
   away): `POST /api/shutdown` with a JSON body.
@@ -1028,6 +1130,72 @@ GGUFs that load, the pack command (`tools/iq_pack.py --fast`), the drafter, a co
   8K tokens) ran 55.6 tok/s with the MTP layer and 56.4 with DFlash 2, although DFlash 2 kept 86-89% of its drafts
   against MTP's 78% (#39). There decode waits on the experts fetched over PCIe (`vram hit` ~60%, ~20 RAM fetches a
   token): a better drafter yields more tokens a verify window, but each window still pays the same expert fetches.
+
+## Qwen4-35B-A3B (beta)
+
+From this release the engine runs Qwen/Qwen4-35B-A3B (Apache-2.0), Qwen3.8-Flash-Next's architecture (`qwen4exp`) at a
+smaller size: 40 layers (30 delta-net, 10 QSA attention), 256 experts (8 a token), hyper-connections, and an n-gram
+embedding (PLE) on layer 1 whose 160M-row table is 11.5 GB at IQ4_NL. Text only; the MTP block in the files is not
+run yet (n-gram drafts).
+
+- **The n-gram table stays out of VRAM.** Its rows are read from the SSD (direct reads and a row cache), 16 rows a token.
+  Keep it on an NVMe. VRAM holds the rest: ~25 GB for UD-Q4_K_XL, ~23 GB for Q4_K_M, ~12 GB for UD-IQ2_XXS (4K
+  context). On a smaller GPU the experts that do not fit stay in RAM (not measured yet).
+- **unsloth** (`--model qwen4-35b`): a quant is two shards, and shard 2 holds only the table, the same bytes as the
+  repo's `engram/Qwen4-35B-A3B-engram-IQ4_NL.gguf_file`. Setup downloads shard 1 and that one table file (shared by
+  every quant), not shard 2. `tools/iq_pack.py` finds the table beside shard 1, or in `../engram/`, and records it in
+  the pack's `ple_table.txt`. A pack made from both shards works too.
+- **ggml-org** (`--model qwen4-35b-ggml`): one file a quant with the table inside (Q5_0 at Q4_K_M, Q8_0 at Q8_0).
+- Sampling from the model card: temperature 1.0, top_p 0.95, top_k 20. The chat template's reasoning effort
+  (`xhigh` / `high` / `low` / `off`) is passed through.
+
+Measured on an RTX 5090 (all in VRAM, a 4K prompt then 512 greedy tokens, decode, median of 3 runs):
+
+| file | size | VRAM | decode tok/s | prompt tok/s |
+| --- | --- | --- | --- | --- |
+| unsloth UD-Q4_K_XL + table | 24.7 + 11.5 GB | ~25 GB | 220.9 | ~3,600 |
+| unsloth UD-IQ2_XXS + table | 11.9 + 11.5 GB | ~12 GB | 240.5 | ~3,800 |
+| ggml-org Q4_K_M | 36.0 GB | ~23 GB | 222.0 | ~3,700 |
+
+**The DFlash 2 drafter** (v1.3.246; on by default where it fits): RadixArk's
+[Qwen4-35B-A3B-Dflash2](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2) (BF16 for SGLang, 0.79 GB; its repo
+names no license) proposes up to 7 tokens a step; the target checks them in one window and keeps its own tokens, so the
+answer is the same as without it. `--model qwen4-35b` downloads it (pinned commit, size and SHA-256 checked), converts it
+to a 0.42 GB Q8_0 GGUF (`tools/q4_dflash2_convert.py`) and sets `STRATA_Q4X_DFLASH` in the config where the file and the
+drafter fit in one NVIDIA GPU's VRAM (+~0.5 GB); `--no-dflash` takes it out, `--dflash` sets it up on a smaller GPU.
+Its 5 layers read the target's layers 19-35 (the hyper-connection mix each next layer reads) and attend causally within
+the block. The decode cuts each window's width by the drafts' calibrated confidences against the measured window
+times, as Qwen3.8-27B's, and skips the drafter while drafted steps are slower than plain ones (the gate Inkling's DSpark
+uses, without its early cut; `STRATA_INK_DSPARK_GATE=0` turns it off): Japanese prose keeps ~45% of the drafts against ~80% on code.
+
+Measured on an RTX 5090 (all in VRAM, 512 greedy tokens, decode, median of 3; n-gram drafts alone against the
+drafter on top of them; the tokens are the same):
+
+| file | prompt | n-gram tok/s | DFlash 2 tok/s | | drafts kept a DFlash step |
+| --- | --- | ---: | ---: | ---: | ---: |
+| UD-Q4_K_XL | code (an LRU cache module) | 232.7 | **374.1** | +60.8% | 3.1 |
+| UD-Q4_K_XL | after a 4K English prompt | 218.3 | **260.9** | +19.5% | 1.7 |
+| UD-Q4_K_XL | Japanese (the four seasons) | 222.4 | 216.3 | -2.8% | 0.6 |
+| UD-IQ2_XXS | code | 250.5 | **311.4** | +24.3% | 1.6 |
+| UD-IQ2_XXS | after a 4K English prompt | 241.0 | **258.7** | +7.4% | 1.4 |
+| UD-IQ2_XXS | Japanese | 257.3 | 253.7 | -1.4% | 0.8 |
+
+(The 4K and Japanese UD-Q4_K_XL rows: base and drafter runs interleaved in one round.) Without the gate Japanese was
+-10% (200.2 tok/s). The drafter was trained on the BF16 model, so the 2-bit file keeps about half as many drafts.
+Greedy answers are the same tokens with and without it (`STRATA_DETERMINISTIC=1` on the 4K prompt; the normal mode's
+CPU-lane timing makes even two n-gram runs part there), and seeded sampling too (code, T 1.0 / top_p 0.95 / top_k 20:
+221.6 -> 260.0 tok/s). `STRATA_Q4X_DFLASH_CJK` (0.33): the drafter rests while more than this share of the last 16
+tokens are kana / CJK (0: never).  One GPU only.
+
+Checked against a numpy reference of the model (`ref/qwen4.py`) on UD-Q4_K_XL: layer by layer the two agree to 1-2%.
+Where they part, the cause is an expert choice: two experts near rank 8 with router scores within ~0.01 of each other.
+English and Japanese chat answers are right on all three files.
+
+```sh
+./setup-deepseek.sh --model qwen4-35b --download-model                       # UD-Q4_K_XL (24.7 GB) + the table (11.5 GB)
+./setup-deepseek.sh --model qwen4-35b --quant UD-IQ2_XXS --download-model    # UD-IQ2_XXS (11.9 GB) + the table
+./setup-deepseek.sh --model qwen4-35b-ggml --download-model                  # ggml-org Q4_K_M (36.0 GB)
+```
 
 ## Ornith-1.5-122B
 
@@ -1693,6 +1861,41 @@ and checks: 202 tok/s decode on an RTX 5090 (UD-Q4_K_XL, 4K prompt, all in VRAM)
 token by token for now ([docs/MODELS](MODELS.md#gemma-4-26b-a4b-beta)). Not yet: the repo's MTP drafter, images, AMD
 (HIP).
 
+## Xing4.1-Preview (beta)
+
+The engine runs XingChen-AGI's [Xing4.1-Preview](https://huggingface.co/XingChen-AGI/Xing4.1-Preview) (Apache-2.0,
+285B with 17B active; GGUF architecture `deepseek32`, DeepSeek V3.2's shape: 45 MLA layers with a DSA indexer - past
+2,048 positions each query attends to the indexer's best 2,048 - the first 3 with a dense FFN, the other 42 with 256
+experts top 8 plus a shared one). Token by token and with the batched prompt path; an MLA layer keeps only its latent
+rows (no V cache). Our [zephel01/Xing4.1-Preview-32G96G-GGUF](https://huggingface.co/zephel01/Xing4.1-Preview-32G96G-GGUF)
+(91.9 GB, for a 32 GB GPU + 96 GB RAM; made from the official FP8 checkpoint, upcast to BF16: IQ2_XS routed experts
+on all 42 MoE layers with our imatrix - 421,888 tokens, mostly Japanese chats in Xing's own template plus English,
+Chinese, Japanese, code and math - and everything else Q8_0) sets up with `./setup-deepseek.sh --model xing41` (the
+files checked against Hugging Face's SHA-256, the pack, and `abyss-xing41-32g96g.json` with a 32,768 context, temperature
+0.8 / top_p 0.95 and `STRATA_GLM_RAM_GB` = RAM - 34 GB (60 on 94 GB, 89 on 123 GB)). The model card's
+`repetition_penalty` 1.05 is not applied (the engine has no penalties on this path). NVIDIA only: the path has not run
+on an AMD GPU. One GPU: no layer split.
+
+**Thinking on / off.** The template's own `enable_thinking`: on unless a request turns it off with
+`reasoning_effort: "none"` or `chat_template_kwargs: {"enable_thinking": false}` (the prompt then ends with
+`<_bot></think>`). The model has no effort levels: low / high / max all think the same way. The turn ends with `<_end>`.
+Speed on an RTX 5090 (PCIe Gen4 x4) + a 60 GB RAM tier, iGPU lane off: decode 30.8 tok/s, a 4K prompt 590
+tok/s (3 runs, medians; the experts all fit the VRAM pool and the RAM tier: no SSD reads); with a 32K prompt (one run)
+decode 16.7 tok/s, the prompt 1,226 tok/s. Checked against a float64 reference of the model's math on a 4-layer Q8_0 test file: KL 0.00017 on English,
+Japanese and code prompts (token path and prompt path). The context is 32K because that is what this beta was checked
+at; longer contexts load, but each of the 45 MLA layers keeps its cache in VRAM (128K takes about 6 GB more than 32K,
+which the experts lose). Not yet: the MTP drafter (the MTP layer is in the file - IQ4_XS experts, the rest Q8_0 - but
+the pack leaves it out), tool calls (the model's `<tool_call>NAME<param_key>..</param_key><param_value>..</param_value>`
+form is not read into OpenAI / Anthropic calls yet), conversation slots (one conversation at a time), images, AMD (HIP).
+
+**What it is for.** XingChen-AGI builds Xing4.1-Preview for agentic coding and long agent tasks. Its card (the maker's
+own runs) reports SWE-Bench Pro V2 (Hard51) 74.5 against DeepSeek-V4-Flash-0731's 60.8 and GLM-5.3-Flash's 72.7,
+Terminal-Bench 2.1 80.8 and AutomationBench 52.3. Our 32G96G wrote working code for all 5 of our small tasks (Python x3,
+one of them asked in Japanese, JavaScript, SQL; read by hand). Its weak spot is Japanese proper nouns: on our 12
+Japanese fact questions it gets 8 right (the Q8_0 master 11) - river, mountain and author names come out garbled, e.g.
+信濺川 for 信濃川. The model card lists Chinese and English only. For Japanese, use DeepSeek V4.1 (`--model v41`) or
+Qwen3.8 instead.
+
 ## EXL3 quants (GLM-5.3-Flash)
 
 From v1.3.35 the engine also reads [exllamav3](https://github.com/turboderp-org/exllamav3)'s EXL3 quants of
@@ -2010,7 +2213,7 @@ Environment variables for the engine, in the config's `"env"` block (all of Maya
 | `STRATA_SNAP_AT` | on | the server: the conversation's state is kept where the prompt's last message ends (GEN key `snap_at=`), not just before the prompt's last token, so a next turn continues from it even when it sends the previous answer back otherwise than it was written - a turn cut by max_tokens mid-reasoning with an empty answer is not rendered, which used to make the next turn read the whole conversation again (#59). DeepSeek V4 / V4.1: one token earlier (their templates join two user messages in a row). `0`: before the last token, as before |
 | `STRATA_GLM_SLOTS` | 4 (GLM-5.3), 8 (Qwen3.8 / Ornith / Qwen3.8-27B / Ling-3.2-air / Inkling 2 Mini) | conversation slots: the engine holds one conversation; a request that does not continue it first sets it aside and then takes back the slot it does continue (the longest whose tokens are an exact prefix of the prompt), so chats - and Claude Code's main thread and its subagents - that take turns no longer read each other's prompts again. GLM-5.3: files. Qwen3.8 / Ornith / Qwen3.8-27B: host RAM first (`STRATA_GLM_SLOT_RAM_GB`), then files; a slot holds the delta-net states and every attention cache's rows (Qwen3.8 UD-IQ3_XXS: 1.05 GB at 36K tokens). RTX 5090, Qwen3.8 UD-IQ3_XXS, a 30K main thread and a 20K subagent taking turns: each switch back 11.1 s -> 0.2 s of prompt (+0.1-0.3 s to set aside and take back). A slot gives the same state as the conversation's own snapshot (the same tokens follow). Ling-3.2-air: the KDA states and conv rows and the MLA layers' latent rows, 79 MB + 8.2 KB a token (0.37 GB at 35.7K tokens); RTX 5090, bartowski Q4_K_M, four threads of 10-36K tokens taking turns: a thread coming back answers after 2.1-3.8 s instead of 7.1-19.2 s, every answer the same as the thread alone. Inkling 2 Mini (v1.3.222): the snapshot (the short-convolution states and the window layers' rings), the full layers' K / V rows and the DSpark drafter's context (its rings, so a thread coming back drafts as it would have alone), ~0.5 GB + ~37 KB a token in host RAM (0.79-0.90 GB at 7-10K tokens, 1.64 GB at 30K, 2.01 GB at 41K) and no VRAM (the expert pool the same with and without slots); not with `--parallel` above 1 (each lane keeps its own conversation). RTX 5090, UD-Q4_K_XL, `--max-context 65536`, the drafter on, four threads (EN / JA / code 7-10K tokens, EN 30K) taking turns, 256 tokens a turn: a thread coming back starts answering after 0.36-0.72 s instead of 0.89-1.16 s (7-10K) and 0.49 s instead of 3.56-3.58 s (30K), the whole turn 1.2-1.8 s instead of 2.0-2.4 s and 1.6-1.7 s instead of 4.7-4.9 s; a 41K thread 0.54-0.72 s instead of 4.95-4.98 s. Held to 12 GB (`STRATA_GLM_VRAM_GB=12`): 1.69-2.05 s instead of 3.37-3.73 s and 1.87-1.93 s instead of 7.73-7.75 s. Every answer is the md5 of the thread alone (all in VRAM; at 12 GB with `STRATA_DETERMINISTIC=1`) - reading a thread again from the start gives other bits than continuing it. A conversation belongs to the API key it came with: another key's requests never take it back. DeepSeek V4.1 (files) and GLM-5.3 keep conversations with pictures too: a slot holds the print of its pictures' rows, and only a prompt with the same pictures up to its end takes it back; on the other models a conversation with pictures is not set aside (their M-RoPE positions are not the tokens'). Off for DeepSeek V4 and for a model split across GPUs. `0`: off - one conversation, as before |
 | `STRATA_GLM_SLOT_RAM_GB` | auto | the slots' RAM on Qwen3.8 / Ornith / Qwen3.8-27B (pinned host memory, outside the RAM tier): auto = a quarter of the memory free when the first slot is set aside, at most 8 GB; a slot is never kept in RAM with less than 8 GB of the machine's memory left after it. Over it the least recently used slot goes to a file (read back in ~0.3 s a GB). `0`: files only (GLM-5.3 always) |
-| `STRATA_GLM_SLOT_GB` / `STRATA_GLM_SLOT_DIR` / `STRATA_GLM_SLOT_MIN` | 16 / `<pack>/slots` / 1024 | the slots' files: at most this many GB (least recently used removed), in this folder (emptied at start unless `STRATA_GLM_SLOT_KEEP`), never written with under 8 GB free on its drive; conversations shorter than `_MIN` tokens are not set aside |
+| `STRATA_GLM_SLOT_GB` / `STRATA_GLM_SLOT_DIR` / `STRATA_GLM_SLOT_MIN` | 16 / `<pack>/slots` / 1024 | the slots' files: at most this many GB (least recently used removed), in this folder (emptied at start unless `STRATA_GLM_SLOT_KEEP`), never written with under 8 GB free on its drive; conversations shorter than `_MIN` tokens are not set aside, and a kept conversation is taken back in place of the one in the model when it covers at least `_MIN` more tokens of the prompt (a first turn sent again no longer hides the longer conversation) |
 | `STRATA_GLM_SLOT_KEEP` / `STRATA_GLM_SLOT_DAYS` | off / 7 | `1`: the slots outlive the engine - the conversations go to files when it ends and the next start takes them back (a file unused for `_DAYS` days, or another model's, is removed) |
 | `STRATA_GLM_THINK_RESERVE` | 1024 | (server) tokens a thinking block always leaves for the answer (at most half of the request's `max_tokens`) |
 | `STRATA_GLM_END_GUARD` | 1 | (server) the end-of-turn guard: a turn that ends inside the reasoning closes the reasoning instead, and a turn that ends right after it with no answer takes the next most likely token, once each (a heavily quantized model's empty answers); `0` = off |
@@ -2152,7 +2355,7 @@ Environment variables for the engine, in the config's `"env"` block (all of Maya
 | `STRATA_INK_DSPARK_N` | 7 | the drafter's drafts a step (1 .. 7; the window checks the token and up to 7 drafts, its width from the cost table) |
 | `STRATA_INK_DSPARK_CTX` | 32768 | the drafter's global-attention layer keeps this many positions of context K/V (clamped to the context length; the other two layers keep a 1,024-position window) |
 | `STRATA_INK_DSPARK_DEFER` | 1 | the drafter's context rows of single tokens wait in its accumulators (up to 64) and go in one pass before the next draft, verify window or prompt chunk, instead of a commit (~12 small launches) behind every token; the same rows, the same drafts. Where the gate rests the drafter (prose / Japanese) the commits mostly go: RTX 5090, deterministic prose 175.1 -> 176.3 tok/s. `0`: a commit after every token |
-| `STRATA_INK_DSPARK_GATE` | 1 | the drafter's gate: every 16 drafted steps, their tokens over their time (the drafting + the token or window) are set against the single token's; when drafting lost, the drafter rests for 32, 64 .. 512 steps (a token at a time; prompt-lookup repeats still tried), then measures again. The single token's rate is measured on plain steps (`STRATA_INK_DSPARK_PROBE`). Inkling's token is one CUDA graph (~5.4 ms on an RTX 5090), so a draft's ~1.1 ms does not pay on prose / Japanese. The kept tokens are the target's either way. `0`: draft every step |
+| `STRATA_INK_DSPARK_GATE` | 1 | the drafter's gate: every 16 drafted steps, their tokens over their time (the drafting + the token or window) are set against the single token's; when drafting lost, the drafter rests for 32, 64 .. 512 steps (a token at a time; prompt-lookup repeats still tried), then measures again. The single token's rate is measured on plain steps (`STRATA_INK_DSPARK_PROBE`). Inkling's token is one CUDA graph (~5.4 ms on an RTX 5090), so a draft's ~1.1 ms does not pay on prose / Japanese. The kept tokens are the target's either way. Also Qwen4-35B-A3B's DFlash 2 drafter (unreleased; without the early rule, `STRATA_INK_DSPARK_GATE_EARLY`). `0`: draft every step |
 | `STRATA_INK_DSPARK_GATE_EARLY` | 4 | the gate's early loss: after this many drafted steps of a measure (fewer than 16), a rate below 0.85 of the single token's ends the measure as a loss, so the drafter rests sooner on prose / Japanese. `0`: always the full 16 |
 | `STRATA_INK_DSPARK_GATE_FIRST` | 0 | the answer's first this many steps go without the drafter (a token at a time) before the gate's first measure (a test knob) |
 | `STRATA_INK_DSPARK_GATE_AFTER0` | 0 | a drafted step that kept no draft rests the drafter for this many steps (a test knob) |

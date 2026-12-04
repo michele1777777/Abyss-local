@@ -3056,11 +3056,31 @@ static int glm_pack_generate(const Options& o) {
             snap_tokens.clear();
         }
         size_t reuse = 0;
-        if (model.fast() && !snap_tokens.empty() && snap_tokens.size() < prompt.size() &&
-            std::equal(snap_tokens.begin(), snap_tokens.end(), prompt.begin()) &&
-            img_hash(snap_tokens.size()) == snap_img_hash && (slot_max <= 0 || snap_ns == req_ns) &&
-            !strata::core::env_on("STRATA_GLM_NO_REUSE") && model.snapshot_restore())
-            reuse = snap_tokens.size();
+        // the tokens of this prompt the conversation in the model covers (0: it does not continue it)
+        const auto in_model = [&]() -> size_t {
+            return model.fast() && !snap_tokens.empty() && snap_tokens.size() < prompt.size() &&
+                           std::equal(snap_tokens.begin(), snap_tokens.end(), prompt.begin()) &&
+                           img_hash(snap_tokens.size()) == snap_img_hash && (slot_max <= 0 || snap_ns == req_ns) &&
+                           !strata::core::env_on("STRATA_GLM_NO_REUSE")
+                       ? snap_tokens.size()
+                       : 0;
+        };
+        size_t cover = in_model();
+        // a kept slot that covers clearly more of the prompt (sl::slot_covers_more: STRATA_GLM_SLOT_MIN tokens more)
+        // is taken back instead - the conversation in the model is set aside first, as for any other switch
+        if (cover > 0 && slot_max > 0 && !(q35_path && !cur_img_pos.empty())) {
+            const size_t kept = slot_store.peek(prompt, req_ns, req_sess,
+                                                cur_img_pos.empty() ? sl::PrintAt{} : sl::PrintAt(img_hash));
+            if (sl::slot_covers_more(cover, kept, slot_min)) {
+                if (o.serve)
+                    std::printf("NOTE sessions: the conversation in the model covers %zu tokens of this prompt, a "
+                                "kept one %zu - taking that back\n", cover, kept);
+                slot_put("");
+                reuse = slot_take(prompt);
+                cover = reuse > 0 ? 0 : in_model();   // (no slot came back: the model's own, when it is still whole)
+            }
+        }
+        if (reuse == 0 && cover > 0 && model.snapshot_restore()) reuse = cover;
         if (reuse == 0 && slot_max > 0) {
             slot_put("");              // the conversation in the model, before this prompt overwrites it
             reuse = slot_take(prompt);
@@ -3074,7 +3094,10 @@ static int glm_pack_generate(const Options& o) {
                 reuse = back;
             }
         }
-        if (reuse == 0) model.reset();
+        if (reuse == 0) {
+            model.reset();
+            snap_tokens.clear();   // (the reset cleared the caches its snapshot reads: no restore of it from here)
+        }
         snap_abl = abl_req;   // (the sequence in the model from here on)
         snap_alpha = model.raon_alpha();
         std::vector<float> lg;
@@ -3155,8 +3178,33 @@ static int glm_pack_generate(const Options& o) {
                 if (rc == 1) i_first = prompt.size() - 1;
             }
             if (rc == -1) {
-                snap_tokens.clear();
-                model.reset();
+                // a cancelled read (the client gone - often a timeout it retries with the same prompt) keeps what is
+                // whole: the read so far when the prompt path stopped between chunks, else the snapshot this request
+                // started from or took; the state past a kept snapshot is overwritten by the next prompt
+                switch (sl::keep_after_cancel(model.prefill_stopped_at(), snap_tokens.size(), snapped)) {
+                case sl::CancelKeep::Progress: {
+                    const size_t at = (size_t) model.prefill_stopped_at();
+                    if (model.snapshot_save()) {
+                        snap_tokens.assign(prompt.begin(), prompt.begin() + (long) at);
+                        snap_img_hash = img_hash(at);
+                        snap_in_slot = false;
+                        snap_ns = req_ns;
+                        snap_sess = req_sess;
+                        if (o.serve)
+                            std::printf("NOTE sessions: the prompt was cancelled at %zu of %zu tokens - kept there\n", at,
+                                        prompt.size());
+                    } else {
+                        snap_tokens.clear();
+                    }
+                    break;
+                }
+                case sl::CancelKeep::Previous:
+                    break;
+                case sl::CancelKeep::None:
+                    snap_tokens.clear();
+                    break;
+                }
+                if (snap_tokens.empty()) model.reset();
                 finish = "cancel";
                 i_first = prompt.size();
             } else if (rc == -2) {
@@ -3471,7 +3519,10 @@ static int glm_pack_generate(const Options& o) {
             // all it returned).  Repeats (copy) go first as before
             constexpr int kVerifyMaxDraft = strata::core::Glm5Model::kVerifyMax - 1;
             const bool dfl_both = model.dflash_with_mtp() && model.geometry().q35_dense();
-            const bool dfl_dense = model.dflash_on() && model.geometry().q35_dense();
+            // (and Qwen4-35B-A3B's DFlash 2 on qwen4exp, 2026-12-04: its 7 drafts cut the same way - an MoE window's
+            // columns route more experts each, so the widest one costs ~3x a token: a fixed confidence floor kept
+            // windows too wide or too narrow)
+            const bool dfl_dense = model.dflash_on() && (model.geometry().q35_dense() || model.dflash_cut_width());
             const int dfl_max = dfl_dense ? std::min(model.dflash_max(), strata::core::Glm5Model::kVerifyMax - 1) : 0;
             static const bool dfl_cut = [] {
                 const char* v = std::getenv("STRATA_Q35_DFLASH_CUT");
@@ -3776,7 +3827,21 @@ static int glm_pack_generate(const Options& o) {
                 const char* v = std::getenv("STRATA_INK_DSPARK_PROBE");
                 return v == nullptr ? 256 : std::max(0, std::atoi(v));
             }();
-            const bool ink_gate = ink_dsp && ink_gate_env;
+            // (and Qwen4-35B-A3B's DFlash 2, 2026-12-04: Japanese prose kept ~45% of its drafts against code's ~80%, and
+            // its ~1.1 ms of drafting a step made Japanese 8-15% slower than the n-gram windows alone - the same gate)
+            // its early rule (a measure cut short at 4 steps) off there: on a 4K English prompt it cut drafting that wins
+            // (+7.6% against +20.1% without it, median of 3); and CJK answers skip the drafter outright (q4_cjk below)
+            const bool q4_gate = model.dflash_cut_width();
+            const bool ink_gate = (ink_dsp || q4_gate) && ink_gate_env;
+            // STRATA_Q4X_DFLASH_CJK (default 1): Qwen4's DFlash 2 rests while the answer's last 16 tokens are mostly kana /
+            // CJK - Japanese kept ~45% of its drafts and the gate's measures still cost 2-3% there
+            static const double q4_cjk_min = [] {   // (the share; 0 off)
+                const char* v = std::getenv("STRATA_Q4X_DFLASH_CJK");
+                return v == nullptr ? 0.33 : std::atof(v);
+            }();
+            const bool q4_cjk_env = q4_cjk_min > 0.0;
+            double q4_cjk = 0.0;
+            int64_t q4_cjk_n = 0;
             // STRATA_INK_DSPARK_PROBE_FIRST=<n> (default 6; 0: the first probe after 8 drafted steps, as v1.3.204): the
             // answer starts with n plain steps, so the gate has the plain token's rate before the first drafted step
             // and its early rule can end a losing measure after 4 of them (#58: an answer of ~170 tokens at 250K drafted
@@ -3823,7 +3888,7 @@ static int glm_pack_generate(const Options& o) {
                 // (the plain steps' median once 4 are measured, else the single tokens among the windows)
                 const double one = ink_probe_every > 0 && ink_base_n >= 4 ? ink_base : cw_n[1] > 0 ? cw[1] : 0.0;
                 if (one <= 0.0) return;
-                const bool early = ink_early > 0 && ink_n >= ink_early && ink_n < 16 && ink_tok / ink_ms < 0.85 / one;
+                const bool early = ink_early > 0 && !q4_gate && ink_n >= ink_early && ink_n < 16 && ink_tok / ink_ms < 0.85 / one;
                 if (ink_n < 16 && !early) return;
                 static const bool ink_glog = std::getenv("STRATA_INK_DSPARK_GATE_LOG") != nullptr;   // (a measure's end)
                 if (ink_glog)
@@ -3896,7 +3961,11 @@ static int glm_pack_generate(const Options& o) {
                     if (ink_skip > 0) --ink_skip;
                     else --ink_probe;
                 }
-                if (!rep && !ink_off && model.dspark_ready()) {
+                if (q4_gate && q4_cjk_env) {
+                    ++q4_cjk_n;
+                    q4_cjk += ((model.dflash_cjk(tok) ? 1.0 : 0.0) - q4_cjk) / (double) std::min<int64_t>(q4_cjk_n, 16);
+                }
+                if (!rep && !ink_off && model.dspark_ready() && !(q4_gate && q4_cjk_env && q4_cjk > q4_cjk_min)) {
                     use = dfl_dense ? 2 : 1;
                     if (dfl_both) {
                         if (dfl_force == 1 || dfl_force == 2) {

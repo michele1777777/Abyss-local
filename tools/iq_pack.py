@@ -136,18 +136,24 @@ DEEPSEEK41_NATIVE_OK = DEEPSEEK4_NATIVE_OK + ("engram_wkv.weight", "engram_kv.we
 # qwen35moe (Qwen3.5-MoE: Ornith-1.5-122B): every non-expert tensor is served as stored - the Q8_0 projections by the
 # quantized GEMV, the F32 norms / conv / router / gates / ssm_a as F32 - so nothing is converted; the NextN block
 # (blk.{trunk}) is dropped as glm5-next's
+# (llama.cpp's converters since PR #33626 write [qkv | gate] and [beta | alpha] as one tensor each on the delta-net layers
+# of an unquantized checkpoint: attn_qkv_gate / ssm_beta_alpha - the engine splits them at load)
 QWEN35MOE_NATIVE_OK = (
     "attn_qkv.weight", "attn_gate.weight", "ssm_out.weight", "ssm_alpha.weight", "ssm_beta.weight",
+    "attn_qkv_gate.weight", "ssm_beta_alpha.weight",
     "attn_q.weight", "attn_k.weight", "attn_v.weight", "attn_output.weight",
     "ffn_gate_shexp.weight", "ffn_up_shexp.weight", "ffn_down_shexp.weight",
     "token_embd.weight", "output.weight",
 )
 # qwen4exp for the fast path (--fast): the same, plus the hyper-connections' low-rank projections (Q6_K / Q8_0 as
-# stored) and the PLE key / value
+# stored; llama.cpp's merged [down | inject] too) and the PLE key / value; Qwen4 dense's FFN (llama.cpp writes the
+# dense Qwen4 under qwen4exp: no expert_count, blk.N.ffn_gate / ffn_up / ffn_down)
 QWEN4EXP_FAST_NATIVE_OK = QWEN35MOE_NATIVE_OK + (
     "hc_attn_down.weight", "hc_attn_up.weight", "hc_attn_inject.weight",
     "hc_ffn_down.weight", "hc_ffn_up.weight", "hc_ffn_inject.weight",
+    "hc_attn_down_inject.weight", "hc_ffn_down_inject.weight",
     "output_hc_down.weight", "output_hc_up.weight", "ple_key.weight", "ple_value.weight",
+    "ffn_gate.weight", "ffn_up.weight", "ffn_down.weight",
 )
 # qwen35 (dense Qwen3.5 / Qwen3.8-27B): qwen35moe's set with the dense FFN in place of the experts - every tensor is
 # served as stored; the pack has no experts (native_experts.txt keeps only its header, which names the shards)
@@ -210,6 +216,15 @@ GIGA_NATIVE_OK = ("attn_qkv.weight", "attn_gate.weight", "ssm_alpha.weight", "ss
                   "ffn_gate.weight", "ffn_up.weight", "ffn_down.weight",
                   "ffn_gate_shexp.weight", "ffn_up_shexp.weight", "ffn_down_shexp.weight",
                   "token_embd.weight", "output.weight")
+# deepseek32 (XingChen-AGI Xing4.1-Preview, tools/xing41_convert.py): every non-expert quantized tensor served as stored
+# (the MLA projections, the absorbed k_b / v_b as their 3-D bytes, the DSA indexer's projections, the dense lead FFNs,
+# the shared expert); the F32 norms (the indexer's k_norm weight and bias), routers and exp_probs_b into dense.bin.  The
+# NextN block (blk.{trunk}) is dropped
+DS32_NATIVE_OK = ("attn_q_a.weight", "attn_q_b.weight", "attn_kv_a_mqa.weight", "attn_k_b.weight", "attn_v_b.weight",
+                  "attn_output.weight", "indexer.attn_k.weight", "indexer.attn_q_b.weight", "indexer.proj.weight",
+                  "ffn_gate.weight", "ffn_up.weight", "ffn_down.weight",
+                  "ffn_gate_shexp.weight", "ffn_up_shexp.weight", "ffn_down_shexp.weight",
+                  "token_embd.weight", "output.weight")
 # ernie5_5 (Xylolabs' ERNIE-5.5-Flash-Preview GGUFs, llama.cpp PR #31925's layout) for the deepseek4 path's ernie
 # layers: the Q8_0 projections served as stored (ours are BF16 - the engine takes either), the mHC fn rounded to BF16 as
 # deepseek4's, and three tensors rewritten into our layout (each checked against our MX GGUF by
@@ -234,7 +249,7 @@ GEMMA4_NATIVE_OK = ("attn_q.weight", "attn_k.weight", "attn_v.weight", "attn_out
                     "ffn_gate.weight", "ffn_up.weight", "ffn_down.weight", "token_embd.weight", "output.weight")
 ARCHITECTURES = ("qwen4exp", "glm5-next", "glm5next", "deepseek4", "deepseek41", "qwen35moe", "qwen35", "laguna",
                  "sensenova_loop", "hy_v4_flash", "inkling2_loop", "inkling2", "bailingmoe3", "raon1", "hy_v3",
-                 "gigachat4", "ernie5_5", "gemma4")   # unsloth spells glm5-next without the hyphen
+                 "gigachat4", "ernie5_5", "gemma4", "deepseek32")   # unsloth spells glm5-next without the hyphen
 
 
 def needs_bf16(name: str, type_name: str, arch: str = "qwen4exp") -> bool:
@@ -251,7 +266,7 @@ def needs_bf16(name: str, type_name: str, arch: str = "qwen4exp") -> bool:
         # as F32 by config), so ONLY the listed projections take the BF16 path.
         return name.startswith("blk.") and name.endswith(GLM5NEXT_BF16)
     if arch in ("qwen35moe", "qwen35", "qwen4exp-fast", "laguna", "hy_v4_flash", "inkling2_loop", "inkling2",
-                "bailingmoe3", "raon1", "hy_v3", "gigachat4", "gemma4"):
+                "bailingmoe3", "raon1", "hy_v3", "gigachat4", "gemma4", "deepseek32"):
         return False
     if name in BF16_OUTPUT:
         return True
@@ -416,7 +431,7 @@ def index_standalone(src, out, model: Model, compat_bf16: bool = False, arch: st
                 t.shape = [int(t.shape[0]), int(t.shape[1]) * int(t.shape[2])]
                 dims = 2
             if dims > 2 and not (arch in ("glm5-next", "glm5next", "hy_v4_flash", "bailingmoe3", "raon1",
-                                         "gigachat4") and dims == 3):
+                                         "gigachat4", "deepseek32") and dims == 3):
                 print("tensor %s has %d dimensions; the index holds two" % (t.name, len(t.shape)))
                 return 1
             ne0, ne1 = index_shape(t.shape)
@@ -499,6 +514,10 @@ def index_standalone(src, out, model: Model, compat_bf16: bool = False, arch: st
                 return 1
             elif arch == "gigachat4" and not name.endswith(GIGA_NATIVE_OK):
                 print("%s is %s: not on the gigachat4 native set (GIGA_NATIVE_OK); refusing to pack it silently"
+                      % (t.name, t.type_name))
+                return 1
+            elif arch == "deepseek32" and not name.endswith(DS32_NATIVE_OK):
+                print("%s is %s: not on the deepseek32 native set (DS32_NATIVE_OK); refusing to pack it silently"
                       % (t.name, t.type_name))
                 return 1
             elif arch == "gemma4" and not name.endswith(GEMMA4_NATIVE_OK):
@@ -1022,6 +1041,10 @@ def main() -> int:
         prefix = "gigachat4."
         print("gigachat4: packing for the Glm5Model runner's qwen35moe path, giga layers (every dense tensor served as "
               "stored; the NextN block dropped)")
+    if arch == "deepseek32":
+        prefix = "deepseek32."
+        print("deepseek32: packing for the Glm5Model runner's qwen35moe path, ds32 layers (every dense tensor served as "
+              "stored; the NextN block dropped)")
     if arch == "gemma4":
         prefix = "gemma4."
         print("gemma4: packing for the Glm5Model runner's qwen35moe path, gemma4 layers (every dense tensor served as "
@@ -1034,38 +1057,54 @@ def main() -> int:
         prefix = "hy_v4_flash."
         print("hy_v4_flash: packing for the Glm5Model runner's hy4 path (every dense tensor served as stored; the "
               "Engram table stays in shard 2)")
+    if arch == "qwen4exp":
+        prefix = "qwen4exp."
     if arch in ("qwen35moe", "qwen35"):
         prefix = loop_prefix or arch + "."
         print("%s: packing for the Glm5Model runner's qwen35moe path (every dense tensor served as stored)" % arch)
     block_count = None
     trunk = None
     if arch in ("glm5-next", "glm5next", "deepseek4", "deepseek41", "qwen35moe", "qwen35", "laguna", "hy_v4_flash",
-                "inkling2_loop", "inkling2", "bailingmoe3", "raon1", "hy_v3", "gigachat4", "ernie5_5", "gemma4"):
+                "inkling2_loop", "inkling2", "bailingmoe3", "raon1", "hy_v3", "gigachat4", "ernie5_5", "gemma4",
+                "deepseek32", "qwen4exp"):
         bc = g.metadata.get(prefix + "block_count", g.metadata.get(prefix + "num_hidden_layers"))
-        if bc is None:
+        if bc is None and arch == "qwen4exp":   # (no NextN block to tell apart: the whole file is the trunk)
+            pass
+        elif bc is None:
             print("%s: %sblock_count is missing; cannot tell the trunk from the NextN block" % (arch, prefix))
             return 1
-        block_count = int(bc)
-        # the NextN/MTP layer counts INTO block_count in the wild (unsloth ships 46 with
-        # nextn_predict_layers 1): the servable trunk is what is left after subtracting it
-        nextn = int(g.metadata.get(prefix + "nextn_predict_layers", 0) or 0)
-        trunk = block_count - nextn
-        if trunk < 1:
-            print("%s: block_count %d - nextn %d leaves no trunk" % (arch, block_count, nextn))
-            return 1
+        if bc is not None:
+            block_count = int(bc)
+            # the NextN/MTP layer counts INTO block_count in the wild (unsloth ships 46 with
+            # nextn_predict_layers 1): the servable trunk is what is left after subtracting it
+            nextn = int(g.metadata.get(prefix + "nextn_predict_layers", 0) or 0)
+            trunk = block_count - nextn
+            if trunk < 1:
+                print("%s: block_count %d - nextn %d leaves no trunk" % (arch, block_count, nextn))
+                return 1
     # deepseek41 with the Engram tables in a GGUF of their own (ISTA-DASLab's GSQ-RCO builds, Strata's layout:
     # deepseek41.engram.file names it, beside shard 1): --engram, else that file - or any GGUF holding the same tables,
     # e.g. unsloth's 1017 shard with per_layer_token_embd (the same IQ4_NL bytes: no second 110 GB download)
     extra = []
     eng_file = a.engram or (str(src.parent / str(g.metadata["deepseek41.engram.file"]))
                             if "deepseek41.engram.file" in g.metadata else None)
+    if eng_file is None and arch == "qwen4exp" and "-of-" in src.name:
+        # Qwen4 from unsloth: shard 2 holds only the PLE table (per_layer_token_embd), which its repo also ships once as
+        # engram/<model>-engram-<type>.gguf_file - taken in place of a missing shard 2 when it is there
+        import re as _re
+        m = _re.search(r"-(\d{5})-of-(\d{5})\.gguf$", src.name)
+        if m and not all(src.with_name(src.name[:m.start()] + "-%05d-of-%05d.gguf" % (i, int(m.group(2)))).is_file()
+                         for i in range(1, int(m.group(2)) + 1)):
+            cands = sorted(src.parent.glob("*engram*.gguf*")) + sorted((src.parent.parent / "engram").glob("*engram*.gguf*"))
+            if cands:
+                eng_file = str(cands[0])
     if eng_file:
         if not pathlib.Path(eng_file).is_file():
             print("deepseek41: the Engram tables' file %s is missing (download it, or pass --engram <a GGUF with "
                   "them>)" % eng_file)
             return 1
         extra.append(eng_file)
-        print("deepseek41: Engram tables from %s" % eng_file)
+        print("%s: the Engram / PLE table from %s" % (arch, eng_file))
     model = Model(src, first_wins=a.first_wins, extra=extra)
     if getattr(model, "shadowed", 0):
         print("first-wins: %d tensors of the later shards shadowed by earlier ones" % model.shadowed)
@@ -1105,6 +1144,17 @@ def main() -> int:
         rc = write_hy4_engram(out, g, model)
         if rc:
             return rc
+    pt = out / "ple_table.txt"
+    if arch == "qwen4exp" and "per_layer_token_embd.weight" in model.where:
+        # the PLE table's GGUF when it is not one of the -NNNNN-of-MMMMM shards (unsloth's engram/*.gguf_file in place of
+        # shard 2): the engine reads its rows from there and does not look for the missing shard
+        tp = pathlib.Path(model.where["per_layer_token_embd.weight"][3])
+        if tp in model.paths[:1] or "-of-" in tp.name:
+            if pt.exists():
+                pt.unlink()
+        else:
+            pt.write_text(os.path.relpath(tp.resolve(), out.resolve()) + "\n", encoding="utf-8")
+            print("qwen4exp: ple_table.txt -> %s (the PLE table's rows are read from there)" % tp)
     if not (out / "tokenizer" / "vocab.json").exists() or not (out / "tokenizer" / "chat_template.jinja").exists():
         subprocess.run([sys.executable, str(HERE / "strata_tokenizer.py"), "--gguf", str(src), "--out", str(out)],
                        check=True)   # writes <out>/tokenizer/
@@ -1114,13 +1164,14 @@ def main() -> int:
         shutil.copyfile(HERE / "ernie55_chat_template.jinja", out / "tokenizer" / "chat_template.jinja")
         print("ernie5_5: chat template tools/ernie55_chat_template.jinja")
 
-    # ---- the experts (a dense qwen35 has none: native_experts.txt keeps the header the engine reads the shards from)
-    if arch == "qwen35":
+    # ---- the experts (a dense qwen35 has none: native_experts.txt keeps the header the engine reads the shards from;
+    # nor has a dense Qwen4 - qwen4exp with blk.N.ffn_gate / ffn_up / ffn_down and no routed experts)
+    if arch == "qwen35" or (arch == "qwen4exp" and not any(n.endswith("_exps.weight") for n in T)):
         with open(out / "native_experts.txt", "w", encoding="utf-8", newline="\n") as fo:
             fo.write("# strata native experts v3: layer gu_type d_type offset blob_bytes gate_off up_off down_off "
                      "[shard | gate_shard up_shard down_shard] "
                      "(n_expert 0, total 0; absolute offsets in %s, or in the named shard(s) beside it)\n" % src.name)
-        print("qwen35: a dense model - no experts to pack")
+        print("%s: a dense model - no experts to pack" % arch)
         return 0
     if trunk is not None:
         # the trunk only: the NextN/MTP layer ships its own experts (a full extra layer) and the
@@ -1140,7 +1191,7 @@ def main() -> int:
         n_layers = 1 + max(int(n.split(".")[1]) for n in T if n.startswith("blk.") and n.endswith("_exps.weight"))
     # the MoE layers only: the leading dense blocks ship no router and no experts
     if arch in ("glm5-next", "glm5next", "deepseek4", "deepseek41", "qwen35moe", "laguna", "hy_v4_flash", "inkling2_loop",
-                "inkling2", "bailingmoe3", "raon1", "gigachat4", "ernie5_5", "gemma4"):
+                "inkling2", "bailingmoe3", "raon1", "gigachat4", "ernie5_5", "gemma4", "deepseek32"):
         lead = int(g.metadata.get(prefix + "leading_dense_block_count", 0) or 0)
     elif arch == "hy_v3":   # (no leading_dense_block_count: the layers before the first router are dense)
         lead = 0

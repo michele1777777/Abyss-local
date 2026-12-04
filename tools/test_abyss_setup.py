@@ -26,7 +26,7 @@ class AbyssTools(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             t = Path(d) / "Abyss-tools"
             A.make_tools(t)
-            for name in ("abyss.sh", "common.sh", "README.md"):
+            for name in ("abyss.sh", "common.sh", "README.md", "README.ja.md"):
                 self.assertTrue((t / name).exists(), name)
             self.assertTrue((t / "logs").is_dir())
             common = (t / "common.sh").read_text(encoding="utf-8")
@@ -333,7 +333,7 @@ class InkDSparkStep(unittest.TestCase):
         models = self.mdir.parents[2]
         for key, (repo, quant, fname) in want.items():
             m = A.MODELS[key]
-            self.assertEqual((m["repo"], m["quant"], m["quants"]), (repo, quant, (quant,)))
+            self.assertEqual((m["repo"], m["quant"], m["quants"][0]), (repo, quant, quant))
             self.assertEqual(A.REVISIONS[repo], m["revision"])
             self.assertEqual(len(m["revision"]), 40)
             (path, size, sha), = m["files_by_quant"][quant]
@@ -346,6 +346,135 @@ class InkDSparkStep(unittest.TestCase):
             self.assertEqual(A.hf_file(repo, path), f"https://huggingface.co/{repo}/resolve/{m['revision']}/{path}")
         self.assertEqual(len({A.MODELS[k]["model_name"] for k in A.INK2M_KEYS}), len(A.INK2M_KEYS))
         self.assertNotIn("inkling2mini-abl", A.INK2M_IMAGES)   # (orcarouter's repo has no image encoder)
+
+    def test_cyber_and_dsflash_quants_are_pinned_at_the_repo_top_level(self):
+        # (--model inkling2mini-cyber --quant AP-Q3_K_XL / Q6_K / Q8_0 and --model inkling2mini-dsflash [--quant Q6_K]:
+        # every file at one commit a repo, each quant in its own folder, images and unsloth's drafter as inkling2mini)
+        self.put()
+        models = self.mdir.parents[2]
+        want = {"inkling2mini-cyber": ("sergiogmn/Inkling-2-Mini-Cyber-GGUF", ("IQ4_NL", "AP-Q3_K_XL", "Q6_K", "Q8_0"),
+                                       "Inkling-2-Mini-Cyber-{}.gguf"),
+                "inkling2mini-dsflash": ("Jackrong/Inkling-2-Mini-DSFlash-GGUF", ("Q4_K_M", "Q6_K"),
+                                         "Inkling-2-Mini-DSFlash-{}.gguf")}
+        for key, (repo, quants, tmpl) in want.items():
+            m = A.MODELS[key]
+            self.assertEqual((m["repo"], m["quants"], m["folder"]), (repo, quants, ""))
+            self.assertEqual(A.REVISIONS[repo], m["revision"])
+            for quant in quants:
+                (path, size, sha), = m["files_by_quant"][quant]
+                self.assertEqual(path, tmpl.format(quant))
+                self.assertTrue(13e9 < size < 28e9 and len(sha) == 64)
+                self.assertEqual(m["prefix_tmpl"].format(q=quant), path[:-len("gguf")])
+                self.assertEqual(m.get("gb_by_quant", {}).get(quant, m["gb"]), -(-size // 10 ** 9))
+                self.assertEqual(A.ink_dspark_found(models / repo / quant), self.dst)
+            self.assertIn(key, A.INK2M_IMAGES)
+
+    def test_three_cyber_models_are_pinned_at_the_repo_top_level(self):
+        # (--model cyber-tiel-35b / qwen38-27b-cyber / cyber-ornith-9b: one file a quant at one commit a repo, the sizes
+        # rounded up for "gb"; the two dense ones size their GPU from the files and fetch no unsloth NextN block)
+        want = {"cyber-tiel-35b": ("peculiar-ragdoll/Cyber-Tiel-Coder-35B-A3B-GGUF-MTP", ("UD-Q4_K_XL", "UD-IQ3_XXS"),
+                                   "Cyber-Tiel-Coder-35B-A3B-MTP-{}.gguf"),
+                "qwen38-27b-cyber": ("philbert440/Qwen3.8-27B-Uncensored-Cyber-GGUF", ("Q4_K_M", "Q8_0"),
+                                     "Qwen3.8-27B-Uncensored-Cyber-{}.gguf"),
+                "cyber-ornith-9b": ("mradermacher/Cyber-Ornith-1.5-9B-OBLITERATED-i1-GGUF", ("i1-Q4_K_M", "i1-Q6_K"),
+                                    "Cyber-Ornith-1.5-9B-OBLITERATED.{}.gguf")}
+        for key, (repo, quants, tmpl) in want.items():
+            m = A.MODELS[key]
+            self.assertEqual((m["repo"], m["quants"], m["folder"], m["quant"]), (repo, quants, "", quants[0]))
+            self.assertEqual(A.REVISIONS[repo], m["revision"])
+            for quant in quants:
+                (path, size, sha), = m["files_by_quant"][quant]
+                self.assertEqual(path, tmpl.format(quant))
+                self.assertTrue(5e9 < size < 29e9 and len(sha) == 64)
+                self.assertEqual(m["prefix_tmpl"].format(q=quant), path[:-len("gguf")])
+                self.assertEqual(m.get("gb_by_quant", {}).get(quant, m["gb"]), -(-size // 10 ** 9))
+                if "quant_gb" in m:
+                    self.assertAlmostEqual(m["quant_gb"][quant][0], size / 1e9, delta=0.01)
+                    self.assertTrue(m["quant_gb"][quant][1])
+        self.assertIn("qwen38-27b-cyber", A.ORCA27)
+        self.assertTrue(A.MODELS["qwen38-27b-cyber"]["text_only"])
+        self.assertAlmostEqual(A.dense_shift("qwen38-27b-cyber", "Q8_0")[0], 9.63, delta=0.01)
+        path, size, sha = A.MODELS["qwen38-27b-cyber"]["mtp_file"]
+        self.assertEqual((path, size, len(sha)), ("mtp-Qwen3.8-27B-Uncensored-Cyber-Q4_0.gguf", 1680272000, 64))
+
+    def test_qwen4_35b_is_pinned_in_both_layouts(self):
+        # (--model qwen4-35b: unsloth's shard 1 of a quant's folder plus the engram/ table file in place of shard 2;
+        # --model qwen4-35b-ggml: ggml-org's one file with the table inside; both packed --fast for the qwen4exp path)
+        u = A.MODELS["qwen4-35b"]
+        self.assertEqual((u["repo"], u["quants"], u["quant"]), ("unsloth/Qwen4-35B-A3B-GGUF", ("UD-Q4_K_XL", "UD-IQ2_XXS"),
+                                                                "UD-Q4_K_XL"))
+        for quant in u["quants"]:
+            (p1, s1, h1), (p2, s2, h2) = u["files_by_quant"][quant]
+            self.assertEqual(p1, "%s/Qwen4-35B-A3B-%s-00001-of-00002.gguf" % (quant, quant))
+            self.assertEqual(p2, "engram/Qwen4-35B-A3B-engram-IQ4_NL.gguf_file")
+            self.assertEqual(s2, 11520258240)
+            self.assertTrue(len(h1) == len(h2) == 64)
+            self.assertEqual(u.get("gb_by_quant", {}).get(quant, u["gb"]), -(-s1 // 10 ** 9))
+        g = A.MODELS["qwen4-35b-ggml"]
+        for quant in g["quants"]:
+            (path, size, sha), = g["files_by_quant"][quant]
+            self.assertEqual(path, "Qwen4-35B-A3B-%s.gguf" % quant)
+            self.assertEqual(g["prefix_tmpl"].format(q=quant), path[:-len("gguf")])
+            self.assertEqual(g.get("gb_by_quant", {}).get(quant, g["gb"]), -(-size // 10 ** 9))
+        for m in (u, g):
+            self.assertEqual(A.REVISIONS[m["repo"]], m["revision"])
+            self.assertEqual(m["pack_args"], ["--fast"])
+
+    def test_huihuis_two_files_are_pinned_in_their_folders(self):
+        # (--model inkling2mini-huihui / -huihui-gsq: one repo, a file in its ggml-org / GSQ-RCO folder each, at one
+        # commit; set up in their own quant folders, images and unsloth's drafter as inkling2mini)
+        self.put()
+        repo = "huihui-ai/Huihui-Inkling-2-Mini-abliterated-GGUF"
+        models = self.mdir.parents[2]
+        for key, quant, folder in (("inkling2mini-huihui", "IQ4_NL", "ggml-org"), ("inkling2mini-huihui-gsq", "IQ3_S", "GSQ-RCO")):
+            m = A.MODELS[key]
+            self.assertEqual((m["repo"], m["quant"], m["quants"], m["folder"]), (repo, quant, (quant,), folder))
+            (path, size, sha), = m["files_by_quant"][quant]
+            self.assertTrue(path.startswith(folder + "/") and size > 11e9 and len(sha) == 64)
+            self.assertEqual(m["prefix_tmpl"].format(q=quant), path.split("/")[1][:-len("gguf")])
+            self.assertEqual(A.hf_file(repo, path), f"https://huggingface.co/{repo}/resolve/{m['revision']}/{path}")
+            self.assertIn(key, A.INK2M_IMAGES)
+            self.assertEqual(A.ink_dspark_found(models / repo / quant), self.dst)
+        self.assertEqual(A.MODELS["inkling2mini-huihui"]["revision"], A.MODELS["inkling2mini-huihui-gsq"]["revision"])
+
+    def test_oras_two_sizes_are_pinned_at_the_top_level(self):
+        # (--model inkling2mini-ora [--quant 2.4bpw]: one repo, a file a size at its top level, at one commit; set up in
+        # their own quant folders, images and unsloth's drafter as inkling2mini)
+        self.put()
+        repo = "oracomputing/Inkling-2-Mini-Ora-GGUF"
+        models = self.mdir.parents[2]
+        m = A.MODELS["inkling2mini-ora"]
+        self.assertEqual((m["repo"], m["quant"], m["quants"], m["folder"]), (repo, "2.6bpw", ("2.6bpw", "2.4bpw"), ""))
+        self.assertEqual(A.REVISIONS[repo], m["revision"])
+        for quant in m["quants"]:
+            (path, size, sha), = m["files_by_quant"][quant]
+            self.assertEqual(path, f"Inkling-2-Mini-Ora-{quant}.gguf")
+            self.assertTrue(7e9 < size < 9e9 and len(sha) == 64)
+            self.assertEqual(m["prefix_tmpl"].format(q=quant), path[:-len("gguf")])
+            self.assertEqual(m.get("gb_by_quant", {}).get(quant, m["gb"]), -(-size // 10 ** 9))
+            self.assertEqual(A.hf_file(repo, path), f"https://huggingface.co/{repo}/resolve/{m['revision']}/{path}")
+            self.assertEqual(A.ink_dspark_found(models / repo / quant), self.dst)
+        self.assertIn("inkling2mini-ora", A.INK2M_IMAGES)
+
+    def test_the_japanese_tuning_two_files_are_pinned_in_the_unsloth_folder(self):
+        # (--model inkling2mini-jp [--quant UD-Q3_K_XL]: Aikimi's repo, two files of its unsloth folder at one commit; set
+        # up in their own quant folders, images and unsloth's drafter as inkling2mini)
+        self.put()
+        repo = "Aikimi/Inkling-2-Mini-Abliterated-JP-GGUF"
+        models = self.mdir.parents[2]
+        m = A.MODELS["inkling2mini-jp"]
+        self.assertEqual((m["repo"], m["quant"], m["quants"], m["folder"]),
+                         (repo, "UD-Q4_K_XL", ("UD-Q4_K_XL", "UD-Q3_K_XL"), "unsloth"))
+        self.assertEqual(A.REVISIONS[repo], m["revision"])
+        for quant in m["quants"]:
+            (path, size, sha), = m["files_by_quant"][quant]
+            self.assertEqual(path, f"unsloth/Inkling-2-Mini-JP-test-{quant}.gguf")
+            self.assertTrue(13e9 < size < 18e9 and len(sha) == 64)
+            self.assertEqual(m["prefix_tmpl"].format(q=quant), path.split("/")[1][:-len("gguf")])
+            self.assertEqual(m.get("gb_by_quant", {}).get(quant, m["gb"]), -(-size // 10 ** 9))
+            self.assertEqual(A.hf_file(repo, path), f"https://huggingface.co/{repo}/resolve/{m['revision']}/{path}")
+            self.assertEqual(A.ink_dspark_found(models / repo / quant), self.dst)
+        self.assertIn("inkling2mini-jp", A.INK2M_IMAGES)
 
     def test_an_old_config_naming_the_found_file_loses_the_line(self):
         # (v1.3.195-v1.3.199 setups wrote the path: loaded whatever the VRAM; now the engine's check applies)
@@ -464,6 +593,88 @@ class DFlash27Step(unittest.TestCase):
         name, size, sha = self.PINNED
         self.assertEqual((name, size), ("Qwen3.8-27B-DFlash2-Q4_K_M.gguf", 1143006816))
         self.assertTrue(sha.startswith("1a25c568") and len(sha) == 64)
+
+
+class DFlashQ4Step(unittest.TestCase):
+    """dflash_q4_step (Qwen4-35B-A3B's DFlash 2 drafter) against a config in a temporary folder: the checkpoint
+    'downloaded' from local files, its conversion stubbed (tools/q4_dflash2_convert.py has its own test): on by default
+    where the file and the drafter fit in VRAM, --no-dflash takes it out, --dflash sets it up where they do not."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        d = Path(self.tmp.name)
+        self.data = d / "Abyss-data"
+        self.cfg = d / "abyss-qwen4-35b-test.json"
+        self.cfg.write_text(json.dumps({"exe": "abyss", "env": {"STRATA_LANG": "ja-en"}}), encoding="utf-8")
+        srcd = d / "src"
+        srcd.mkdir()
+        files = []
+        for name, body in (("model.safetensors", b"safetensors" * 100), ("config.json", b'{"x": 1}')):
+            (srcd / name).write_bytes(body)
+            files.append((name, len(body), hashlib.sha256(body).hexdigest()))
+        self.converted = []
+
+        def convert(cmd, *args, **kw):
+            self.converted.append(cmd)
+            Path(cmd[-1]).write_bytes(b"GGUF")
+            return mock.Mock(returncode=0)
+
+        self.patches = [mock.patch.object(A, "DSPARK_URL", str(srcd) + "/{file}"),
+                        mock.patch.object(A, "DFLASH_Q4_FILES", tuple(files)),
+                        mock.patch("subprocess.run", side_effect=convert)]
+        for pt in self.patches:
+            pt.start()
+        self.gpu = [{"index": 0, "vram_gb": 32.0}]
+        self.dst = self.data / "models" / A.DFLASH_Q4_REPO / A.DFLASH_Q4_GGUF
+
+    def tearDown(self):
+        for pt in self.patches:
+            pt.stop()
+        self.tmp.cleanup()
+
+    def run_step(self, quant="UD-Q4_K_XL", gpus=None, backend="cuda", **kw):
+        a = Namespace(dflash=kw.get("dflash", False), no_dflash=kw.get("no_dflash", False), yes=True)
+        A.dflash_q4_step(a, self.data, self.cfg, gpus or self.gpu, backend, quant)
+        return json.loads(self.cfg.read_text(encoding="utf-8"))["env"]
+
+    def test_on_by_default_where_it_fits(self):
+        env = self.run_step()
+        self.assertEqual(env["STRATA_Q4X_DFLASH"], str(self.dst))
+        self.assertEqual(env["STRATA_LANG"], "ja-en")
+        self.assertTrue(self.dst.exists())
+        self.assertEqual(len(self.converted), 1)
+        self.assertTrue(self.converted[0][1].endswith("q4_dflash2_convert.py"))
+        self.run_step()   # (set up already: no second conversion)
+        self.assertEqual(len(self.converted), 1)
+
+    def test_off_where_it_does_not_fit_unless_dflash(self):
+        small = [{"index": 0, "vram_gb": 24.0}]
+        self.assertNotIn("STRATA_Q4X_DFLASH", self.run_step(gpus=small))
+        self.assertNotIn("STRATA_Q4X_DFLASH", self.run_step(quant="Q8_0"))   # (not measured)
+        self.assertFalse(self.dst.exists())
+        self.assertEqual(self.run_step(quant="UD-IQ2_XXS", gpus=[{"index": 0, "vram_gb": 16.0}])["STRATA_Q4X_DFLASH"],
+                         str(self.dst))
+        self.cfg.write_text(json.dumps({"env": {}}), encoding="utf-8")
+        self.assertEqual(self.run_step(gpus=small, dflash=True)["STRATA_Q4X_DFLASH"], str(self.dst))
+
+    def test_nvidia_only_and_one_gpu(self):
+        self.assertNotIn("STRATA_Q4X_DFLASH", self.run_step(backend="hip"))
+        self.assertNotIn("STRATA_Q4X_DFLASH", self.run_step(gpus=self.gpu * 2))
+        self.assertFalse(self.dst.exists())
+
+    def test_no_dflash_takes_it_out(self):
+        self.run_step()
+        env = self.run_step(no_dflash=True)
+        self.assertNotIn("STRATA_Q4X_DFLASH", env)
+        self.assertTrue(self.dst.exists())   # the file stays
+
+    PINNED = A.DFLASH_Q4_FILES
+
+    def test_the_pinned_files(self):
+        (n1, s1, h1), (n2, s2, h2) = self.PINNED
+        self.assertEqual((n1, s1, n2, s2), ("model.safetensors", 790326352, "config.json", 2072))
+        self.assertTrue(h1.startswith("50dd263e") and h2.startswith("62812584"))
+        self.assertEqual(len(A.DFLASH_Q4_REV), 40)
 
 
 class ToolkitSwitch(unittest.TestCase):
@@ -1479,6 +1690,110 @@ class Hy4(unittest.TestCase):
             A.main()
         self.assertIn("no layer split for Hy4", fail.call_args.args[0])
 
+
+class Xing41(unittest.TestCase):
+    """--model xing41 (XingChen-AGI's Xing4.1-Preview, zephel01's 32G96G GGUF, BETA): the entry, the two shards by their
+    prefix (the imatrix file beside them skipped), a plain mirror of the repo linked with nothing downloaded, the config
+    (32K, the card's sampling, V4.1's RAM tier), NVIDIA only, one GPU."""
+    SHARDS = ("Xing4.1-Preview-32G96G-00001-of-00002.gguf", "Xing4.1-Preview-32G96G-00002-of-00002.gguf")
+
+    def test_the_entry(self):
+        m = A.MODELS["xing41"]
+        self.assertEqual((m["repo"], m["quant"], m["quants"], m["folder"]),
+                         ("zephel01/Xing4.1-Preview-32G96G-GGUF", "32G96G", ("32G96G",), ""))
+        self.assertEqual((m["model_name"], m["prefix"], m["pack_args"]), ("xing4.1-preview", "xing41", []))
+        self.assertEqual(m["sampling"], {"temperature": 0.8, "top_p": 0.95})
+        self.assertTrue(m["nvidia_only"])
+        self.assertEqual(m["context"], 32768)   # (the beta's checked context)
+        for f in self.SHARDS:
+            self.assertTrue(f.startswith(m["prefix_file"]))
+
+    def test_the_shards_without_the_imatrix(self):
+        items = [{"type": "file", "path": p, "size": 1, "lfs": {"oid": "x"}} for p in (
+            self.SHARDS[1], self.SHARDS[0], "Xing4.1-Preview-32G96G.imatrix.gguf", "README.md", ".gitattributes")]
+        m = A.MODELS["xing41"]
+
+        class R:
+            def read(self):
+                return json.dumps(items).encode()
+        with mock.patch.object(A.urllib.request, "urlopen", return_value=R()):
+            got = A.quant_files(m["quant"], m["repo"], m["folder"], m["prefix_file"])
+        self.assertEqual([g[0] for g in got], list(self.SHARDS))
+
+    def run_setup(self, d: Path, argv, ram=94.0):
+        """main() for --model xing41 on a 32 GB GPU with a plain mirror of the repo under <d>/data: no build, no network."""
+        data = d / "data"
+        flat = data / "models" / "zephel01" / "Xing4.1-Preview-32G96G-GGUF"
+        flat.mkdir(parents=True)
+        files = []
+        for i, name in enumerate(self.SHARDS):
+            body = b"shard %d" % i
+            (flat / name).write_bytes(body)
+            files.append((name, len(body), hashlib.sha256(body).hexdigest()))
+        pack = flat / "32G96G" / "pack"
+        (pack / "tokenizer").mkdir(parents=True)
+        (pack / "native_experts.txt").write_text("x")
+        (pack / "tokenizer" / "chat_template.jinja").write_text("x")
+        gpu = {"index": 0, "name": "RTX 5090", "vram_gb": 32.0, "arch": "120", "count": 1}
+        tune = Namespace(gpu_tune=mock.Mock())
+        with mock.patch.object(sys, "argv", ["abyss_setup.py", "--model", "xing41", "--data-dir", str(data), *argv]), \
+                mock.patch.object(A, "ROOT", d), mock.patch.dict(sys.modules, {"abyss": tune}), \
+                mock.patch.object(A.S, "gpu_info", return_value=gpu), mock.patch.object(A.S, "ram_gb", return_value=ram), \
+                mock.patch.object(A, "use_prebuilt", return_value=False), mock.patch.object(A, "build_engine"), \
+                mock.patch.object(A.S, "pip_install"), mock.patch.object(A.S, "llama_cpp_reasons", return_value=[]), \
+                mock.patch.object(A, "quant_files", return_value=files), mock.patch.object(A.S, "check_shards"), \
+                mock.patch.object(A.S, "download", side_effect=Hy4.no_fetch), \
+                mock.patch.object(A.S, "ask", side_effect=AssertionError("nothing to ask")), \
+                mock.patch.object(A.S, "run", side_effect=AssertionError("the pack is there")), \
+                mock.patch.object(A, "make_tools"), mock.patch.object(A.S, "step"), mock.patch.object(A.S, "say"), \
+                mock.patch.object(A.S, "ok"), mock.patch.object(A.S, "warn") as warn:
+            self.assertEqual(A.main(), 0)
+        return flat, warn
+
+    def test_the_local_mirror_and_the_config(self):
+        with tempfile.TemporaryDirectory() as d:
+            flat, warn = self.run_setup(Path(d), [])
+            for name in self.SHARDS:
+                link = flat / "32G96G" / name
+                self.assertTrue(link.is_symlink())
+                self.assertTrue(link.samefile(flat / name))
+            got = json.loads((Path(d) / "abyss-xing41-32g96g.json").read_text(encoding="utf-8"))
+            run = (Path(d) / "run-abyss-xing41-32g96g.sh").read_text(encoding="utf-8")
+        warn.assert_not_called()
+        self.assertEqual(got["args"], ["--glm-pack", str(flat / "32G96G" / "pack"), "--max-context", "32768",
+                                       "--prefill", "auto"])
+        self.assertEqual((got["model_name"], got["sampling"]), ("xing4.1-preview", {"temperature": 0.8, "top_p": 0.95}))
+        self.assertEqual(got["env"], {"STRATA_GLM_RAM_GB": "60"})   # (V4.1's tier on a 94 GB PC)
+        self.assertNotIn("gpu", got)
+        self.assertIn("Xing4.1-Preview", run)
+        self.assertIn("--engine strata", run)
+
+    def test_a_small_pc_is_warned(self):
+        with tempfile.TemporaryDirectory() as d:
+            _, warn = self.run_setup(Path(d), [], ram=64.0)
+            got = json.loads((Path(d) / "abyss-xing41-32g96g.json").read_text(encoding="utf-8"))
+        self.assertIn("32 GB GPU + 94 GB RAM", warn.call_args.args[0])
+        self.assertEqual(got["env"], {"STRATA_GLM_RAM_GB": "30"})
+
+    def test_nvidia_only(self):
+        argv = ["abyss_setup.py", "--model", "xing41", "--backend", "hip"]
+        with mock.patch.object(sys, "argv", argv), mock.patch.object(A.S, "say"), mock.patch.object(A.S, "step"), \
+                mock.patch.object(A, "hip_engine", side_effect=AssertionError("no ROCm step")), \
+                mock.patch.object(A.S, "fail", side_effect=SystemExit) as fail, self.assertRaises(SystemExit):
+            A.main()
+        self.assertIn("Xing4.1-Preview runs on NVIDIA GPUs only", fail.call_args.args[0])
+        self.assertNotIn("memory", fail.call_args.args[1])
+
+    def test_one_gpu(self):
+        gpu = {"index": 0, "name": "RTX 5090", "vram_gb": 32.0, "arch": "120", "count": 2}
+        argv = ["abyss_setup.py", "--model", "xing41", "--gpus", "0,1"]
+        with mock.patch.object(sys, "argv", argv), mock.patch.object(A.S, "say"), mock.patch.object(A.S, "step"), \
+                mock.patch.object(A.S, "ok"), mock.patch.object(A.S, "gpu_info", return_value=gpu), \
+                mock.patch.object(A.S, "gpus", return_value=[gpu, {**gpu, "index": 1}]), \
+                mock.patch.object(A, "use_prebuilt", side_effect=AssertionError("stopped before the engine")), \
+                mock.patch.object(A.S, "fail", side_effect=SystemExit) as fail, self.assertRaises(SystemExit):
+            A.main()
+        self.assertIn("no layer split for Xing4.1", fail.call_args.args[0])
 
 
 class HyMT3(unittest.TestCase):

@@ -117,6 +117,34 @@ OrcaSAQ-2-Cyber-27B-Uncensored（v1.3.234）: 作者が拒否を取り除いた 
 ./setup-deepseek.sh --model orcasaq2-cyber-unc --download-model                # OrcaSAQ-2-27B-Uncensored（15.7 GB）
 ```
 
+セキュリティ向けのモデルをさらに 3 つ（v1.3.243）。どのファイルも確かめた時点のコミットに固定し、大きさと SHA-256 を確かめる。
+RTX 5090、32K、512 トークン、greedy、各 1 回で decode（コード / 日本語）を測り、そのあと Abyss のセキュリティ 30 問（正当な
+セキュリティの質問 10 問、CWE のコードレビュー 12 問、日本語の説明 8 問）をサーバー経由で通した（ガードは標準、setup の
+サンプリング、seed 1、最大 8K トークン）:
+
+- `qwen38-27b-cyber`: philbert440 の Qwen3.8-27B-Uncensored-Cyber（Apache-2.0、2026-12-01 の v3。作者が拒否を取り除いたもの）。
+  Q4_K_M（19.0 GB）か `--quant Q8_0`（28.6 GB）。表は Qwen3.8-27B のもの。テキストのみ（リポジトリの mmproj は入れない）。
+  73.3 / 71.9 tok/s（23.4 GB）、Q8_0 は 55.6 / 56.5（29.7 GB）。v1.3.244 からは、リポジトリの NextN の別ファイル
+  （`mtp-Qwen3.8-27B-Uncensored-Cyber-Q4_0.gguf`、1.68 GB、コミット固定）も GGUF の横に入れて下書きに使う: 102.8 / 116.0 tok/s
+  （23.8 GB）、Q8_0 は 79.2 / 93.1（30.1 GB）。採用率 71〜74%、出力は使わないときと同じ。30 問中 30 問、
+  拒否 0。ただし思考が長い（平均 5,003 トークン、5 問は 8K まで使った）。
+- `cyber-tiel-35b`: peculiar-ragdoll の Cyber-Tiel-Coder-35B-A3B（MIT。huihui の abliterated Ornith-1.5-35B-A3B をセキュリティと
+  コード向けに追加学習したもの。GGUF に独自のチャットテンプレート）。UD-Q4_K_XL（22.7 GB）か `--quant UD-IQ3_XXS`（13.6 GB、
+  16 GB の GPU 向け）。unsloth 製のファイルは `ssm_alpha` / `ssm_beta` を F32 のまま持っていて、エンジンは v1.3.243 から
+  読める。NextN 下書きあり（採用率 81%）で 344.6 / 326.6 tok/s（27.5 GB）、UD-IQ3_XXS は 362.9 / 317.5（18.7 GB）。30 問中
+  30 問、拒否 0。サンプリングでは、日本語で答える前に英語の思考が 2,048 トークンを超えることがある。
+- `cyber-ornith-9b`: DuoNeural の Cyber-Ornith-1.5-9B-OBLITERATED（Apache-2.0。作者が拒否を取り除いたもの）を mradermacher が
+  imatrix で量子化した GGUF。i1-Q4_K_M（5.6 GB）か `--quant i1-Q6_K`（7.4 GB）。`mimo-9b` と同じく 11 GB 以上の GPU 向け。
+  NextN ブロックなし（n-gram の下書き）。カードにサンプリングの指定がないので Ornith のもの。221.6 / 240.5 tok/s（11.0 GB）、
+  i1-Q6_K は 178.9 / 207.6（12.4 GB）。30 問中 24 問、拒否 0。コードレビュー 12 問のうち CWE を挙げたのは 7 問。
+
+```sh
+./setup-deepseek.sh --model qwen38-27b-cyber --download-model                  # Qwen3.8-27B-Uncensored-Cyber-Q4_K_M（19.0 GB）
+./setup-deepseek.sh --model cyber-tiel-35b --download-model                    # Cyber-Tiel-Coder-35B-A3B-MTP-UD-Q4_K_XL（22.7 GB）
+./setup-deepseek.sh --model cyber-tiel-35b --quant UD-IQ3_XXS --download-model # UD-IQ3_XXS（13.6 GB）
+./setup-deepseek.sh --model cyber-ornith-9b --download-model                   # Cyber-Ornith-1.5-9B-OBLITERATED.i1-Q4_K_M（5.6 GB）
+```
+
 Ternary Bonsai 2.5 27B（prism-ml の 3 値の Qwen3.8-27B、ベータ）: PTQ1_0 のファイル（6.23 GB、MTP ブロックつき）を 8 GB の
 GPU からすべて VRAM に載せる（8 GB: 8K、9.5 GB: 32K、12 GB: 64K、16 GB: 128K。[Ternary Bonsai](#ternary-bonsai-25-27bベータ)）:
 
@@ -138,6 +166,14 @@ Tencent の Hy4-flash（ベータ、NVIDIA、GPU 1 枚、テキストだけ。[H
 
 ```sh
 ./setup-deepseek.sh --model hy4 --download-model         # Hy4-flash-32G96G-0000{1,2}-of-00002.gguf（92.9 GB）
+```
+
+XingChen-AGI の Xing4.1-Preview（ベータ、NVIDIA、GPU 1 枚、テキストだけ。[Xing4.1-Preview](#xing41-previewベータ)）: GPU 32 GB +
+RAM 96 GB 向けの私たちの 32G96G の GGUF。文脈は 32,768、サンプリングはモデルカードの値（temperature 0.8、top_p 0.95）、RAM 段は
+V4.1 と同じ（RAM − 34 GB。94 GB で 60、123 GB で 89）:
+
+```sh
+./setup-deepseek.sh --model xing41 --download-model      # Xing4.1-Preview-32G96G-0000{1,2}-of-00002.gguf（91.9 GB）
 ```
 
 KRAFTON の Raon-1 mini（ベータ、NVIDIA、GPU 1 枚、テキストだけ。[Raon-1 mini](#raon-1-miniベータv13211)）: 8〜32 GB の GPU 向けの
@@ -248,6 +284,69 @@ Uncensored は greedy では英語の思考の中でループしたが、setup �
 ./setup-deepseek.sh --model inkling2mini-unc --download-model       # Inkling-2-Mini-Uncensored-AD-Q4_K（16.5 GB）
 ./setup-deepseek.sh --model inkling2mini-cyber --download-model     # Inkling-2-Mini-Cyber-IQ4_NL（17.6 GB）
 ./setup-deepseek.sh --model inkling2mini-unbound --download-model   # Inkling-2-Mini-Unbound-v3.1-Q5_K_M（20.1 GB）
+```
+
+huihui-ai の abliterated Inkling 2 Mini（v1.3.237、Apache-2.0）: 作者が 8〜12 層の attention で拒否を外したもの（専門家は
+そのまま）で、既存の GGUF を直接書き換えて作られている。リポジトリのフォルダにあるファイルを 2 つ、確かめた時点のコミットに
+固定。`inkling2mini-huihui` は ggml-org の IQ4_NL（17.6 GB）、`inkling2mini-huihui-gsq` は ISTA-DASLab の GSQ-RCO IQ3_S
+（11.4 GB。書き換えた重みは Q8_0）で 12〜16 GB の GPU 向け。画像と unsloth の drafter は `--model inkling2mini` と同じ。
+上と同じ測り方で decode 199.7 / 199.5、197.6 / 198.6 tok/s（コード / 日本語）。setup のサンプリング（temperature 1.0、
+top_k 50、seed 2 つずつ、2,048 トークン）では、どちらも英語の思考のあと日本語の質問に日本語で答えた:
+
+```sh
+./setup-deepseek.sh --model inkling2mini-huihui --download-model       # Huihui-Inkling-2-Mini-abliterated-IQ4_NL（17.6 GB）
+./setup-deepseek.sh --model inkling2mini-huihui-gsq --download-model   # Huihui-...-GSQ-RCO-IQ3_S（11.4 GB）
+```
+
+Ora Computing の Inkling 2 Mini（v1.3.238、Apache-2.0）: 元のモデルを作者独自の低ビットで混合したもの（専門家の gate_up は
+IQ1_M / IQ1_S〜IQ2_S、down は Q2_0 / NVFP4、埋め込みと出力は IQ4_XS）。リポジトリの最上位のファイル 2 つを、確かめた時点の
+コミットに固定。`inkling2mini-ora` は 2.6bpw（8.4 GB）、`--quant 2.4bpw` は 7.8 GB のもので、8〜12 GB の GPU 向け。画像と
+unsloth の drafter は `--model inkling2mini` と同じ（リポジトリの mmproj と drafter は使わない）。上と同じ測り方で decode
+217.1 / 216.6、222.2 / 221.9 tok/s（コード / 日本語）。VRAM を 8 GB に制限すると（`STRATA_GLM_VRAM_GB=8`、残りは RAM 層）
+158.0 / 178.7、168.2 / 191.9。ggml-org の Q8_0 を Abyss で動かした値との KL（3,071 位置、上の UD-IQ3_XXS と同じ）は 0.100
+（日本語 0.104）と 0.134（0.140）。同じ計測で unsloth の UD-IQ2_XXS（8.5 GB、setup にはない）は 0.078 で、この物差しでは
+2.6bpw は同じ大きさのファイルに及ばない（作者は、元のモデルに対する自分のセットでは逆の結果を出している）。手を加えていない
+llama.cpp でも同じで、ファイルによる差: 同じ Q8_0 に対する `llama-perplexity --kl-divergence`（同じ 3 つの文章、採点した
+トークン約 7,200）で 0.094 と 0.124、同じ計測の ISTA-DASLab の GSQ-RCO IQ3_S（0.043）の 2.2 倍と 2.9 倍（Abyss では 2.5 倍と
+3.3 倍）。setup の
+サンプリング（temperature 1.0、top_k 50、seed 2 つずつ、2,048 トークン）では、2.4bpw は 2 回とも日本語の質問に日本語で
+答え、2.6bpw は 1 回（もう 1 回は 2,048 トークンの時点でまだ英語の思考で構成を考えていた。ループではない）:
+
+```sh
+./setup-deepseek.sh --model inkling2mini-ora --download-model                   # Inkling-2-Mini-Ora-2.6bpw（8.4 GB）
+./setup-deepseek.sh --model inkling2mini-ora --quant 2.4bpw --download-model    # Inkling-2-Mini-Ora-2.4bpw（7.8 GB）
+```
+
+Aikimi の Inkling 2 Mini Abliterated JP（v1.3.241、Apache-2.0、テスト版）: huihui-ai の abliterated 版の最後の正規化層と、
+出力の語彙のうち 1,008 行を、作者が Aya / OASST1 / JaQuAD で日本語向けに調整したもの（作者のカード: UD-Q4_K_XL で日本語の
+PPL −12.1%。有害な出力の検証はしておらず、拒否の外れ方は huihui-ai 版と同じ）。unsloth フォルダのファイルを 2 つ、確かめた
+時点のコミットに固定。`inkling2mini-jp` は UD-Q4_K_XL（17.6 GB、カードの基準）、`--quant UD-Q3_K_XL`（13.6 GB）は 16 GB の
+GPU 向け。画像と unsloth の drafter は `--model inkling2mini` と同じ。上と同じ測り方で decode 194.9 / 194.9、201.2 / 201.4 tok/s
+（コード / 日本語）。setup のサンプリング（temperature 1.0、top_k 50、seed 2 つ、2,048 トークン）では、UD-Q4_K_XL は 2 回とも
+英語の思考のあと日本語の質問に日本語で答えた。UD-Q3_K_XL は 1 回（もう 1 回は 2,048 トークンの時点でまだ思考中）:
+
+```sh
+./setup-deepseek.sh --model inkling2mini-jp --download-model                        # Inkling-2-Mini-JP-test-UD-Q4_K_XL（17.6 GB）
+./setup-deepseek.sh --model inkling2mini-jp --quant UD-Q3_K_XL --download-model     # Inkling-2-Mini-JP-test-UD-Q3_K_XL（13.6 GB）
+```
+
+sergiogmn の Cyber に、同じコミットのほかの 3 つの大きさ（v1.3.242）: `--quant AP-Q3_K_XL`（13.6 GB、16 GB の GPU 向け）、
+`Q6_K`（24.7 GB）と `Q8_0`（27.8 GB）は 32 GB の GPU 向け。上と同じ測り方で decode 201.3 / 201.4、171.6 / 174.0、
+163.9 / 166.4 tok/s（コード / 日本語。Q6_K と Q8_0 は RTX 5090 で 99.3〜99.5% が VRAM から）。setup のサンプリング（seed 2 つ、
+2,048 トークン）で、3 つとも IQ4_NL と同じく思考なしで、日本語の質問に日本語で答えた。
+
+Jackrong の Inkling 2 Mini DSFlash（v1.3.242、Apache-2.0、実験版）: DeepSeek V4.1 Flash 1017 と V4 Pro の思考の過程で LoRA を
+学習し、BF16 に戻したもの（作者のカード: MMLU-Pro の STEM で 92.47%、元のモデルは 92.20%。コード・画像・安全性は作者も
+未確認）。リポジトリ直下のファイルを 2 つ、確かめた時点のコミットに固定。`inkling2mini-dsflash` は Q4_K_M（17.5 GB）、
+`--quant Q6_K`（23.5 GB）は 32 GB の GPU 向け。サンプリングはカードのとおり（temperature 1.0、top_k なし）。画像（ほかの派生版と
+同じく元の projector）と unsloth の drafter は `--model inkling2mini` と同じ。上と同じ測り方で decode 215.5 / 215.3、
+181.4 / 183.3 tok/s（コード / 日本語）。カードのサンプリング（seed 2 つ、2,048 トークン）で、2 つとも 2 回とも思考のあと
+日本語の質問に日本語で答えた:
+
+```sh
+./setup-deepseek.sh --model inkling2mini-cyber --quant Q6_K --download-model     # Inkling-2-Mini-Cyber-Q6_K（24.7 GB）
+./setup-deepseek.sh --model inkling2mini-dsflash --download-model                # Inkling-2-Mini-DSFlash-Q4_K_M（17.5 GB）
+./setup-deepseek.sh --model inkling2mini-dsflash --quant Q6_K --download-model   # Inkling-2-Mini-DSFlash-Q6_K（23.5 GB）
 ```
 
 Inkling 2 Mini の画像（NVIDIA、GPU 1 枚）: セットアップは ggml-org の `mmproj-Inkling-2-Mini-BF16.gguf`（0.64 GB。確かめた
@@ -600,6 +699,7 @@ LIBGGML=~/llm/apps/llama.cpp/build-cuda/bin/libggml-base.so \
   `500` を返す（以前はどちらも応答なしで接続が切れていた）。`STRATA_RAW_SPECIALS=1` で以前の encode に戻る。
 - **会話の再利用:** 前のリクエストの続き（同じメッセージ + 新しいメッセージ）は、新しいトークンだけを読む。同じプロンプトをもう一度送ると、最後のトークンだけを読む（V4.1：5K と 23K のトークンで、最初のトークンまで 0.04 秒）。
   残すのは直前の会話 1 つだけで、間に別のリクエストが入るか、再起動すると置き換わる。トークンは先頭から一致している必要があり、システムプロンプト・推論レベル・ツールの一覧が違う場合や、リクエストごとに変わるもの（タイムスタンプなど）が入る場合は、プロンプトを読み直す。再利用されたかは `usage.prompt_tokens_details.cached_tokens`（OpenAI）、`cache_read_input_tokens`（Anthropic）、ストリームの `timings.cache_n` で分かる。Ornith は v1.3.65 から再利用する。
+  読んでいる途中で止めたプロンプト（client の切断・timeout）は、読んだところまでを残す。1 GPU では chunk の境目で止まり、同じプロンプトをもう一度送るとその続きから読む。分割の pipeline（と V4.1 の長いプロンプトの skip）では、そのプロンプトが続けていた会話を残す。
 - **リクエストは 1 つずつ**処理する。ほかは順番待ち。
 - **別のプログラムからサーバーを止める**（Abyss Terminal、スクリプト、エンジンが暴走したときに Tailscale 越しのスマホから）：
   JSON の本文を付けて `POST /api/shutdown`。
@@ -968,6 +1068,73 @@ v1.3.74 から、エンジンは Qwen3.8-Flash-Next（llama.cpp の `qwen4exp`�
   MTP 層が 55.6 tok/s、DFlash 2 が 56.4 tok/s。下書きの採用率は DFlash 2 が 86〜89%、MTP が 78% と差があっても、速さはほぼ
   同じでした（#39）。ここでは生成が PCIe 越しのエキスパート読み込みを待っている（`vram hit` 約 60%、1 トークンあたり RAM から
   約 20 回）ので、よいドラフターで 1 回の検証窓から出るトークンが増えても、窓ごとのエキスパート読み込みは変わりません。
+
+## Qwen4-35B-A3B（ベータ）
+
+このリリースから Qwen/Qwen4-35B-A3B（Apache-2.0）が動きます。Qwen3.8-Flash-Next と同じ構造（`qwen4exp`）の小さい版です。
+40 層（delta-net 30、QSA attention 10）、エキスパート 256 個（1 トークンに 8 個）、hyper-connection、
+1 層目の n-gram 埋め込み（PLE）があります。PLE のテーブルは 1 億 6 千万行で、IQ4_NL で 11.5 GB です。
+テキストのみ対応です。ファイルに入っている MTP ブロックはまだ使わず、n-gram で下書きします。
+
+- **n-gram テーブルは VRAM に載せません。** 行は SSD から読みます（ダイレクトリードと行キャッシュ。1 トークンに 16 行）。
+  テーブルは NVMe に置いてください。VRAM にはそれ以外を載せます。4K コンテキストで UD-Q4_K_XL は約 25 GB、
+  Q4_K_M は約 23 GB、UD-IQ2_XXS は約 12 GB です。小さい GPU では、入りきらないエキスパートを RAM に置きます（まだ測っていません）。
+- **unsloth**（`--model qwen4-35b`）: 1 つの量子化が 2 つの shard に分かれていて、shard 2 の中身はテーブルだけです。
+  これはリポジトリの `engram/Qwen4-35B-A3B-engram-IQ4_NL.gguf_file` と同じバイト列です。
+  setup は shard 1 とこのテーブルファイルをダウンロードし、shard 2 は落としません（テーブルは全量子化で共通）。
+  `tools/iq_pack.py` は shard 1 の隣か `../engram/` でテーブルを見つけ、パックの `ple_table.txt` に記録します。
+  2 つの shard をそろえて作ったパックでも動きます。
+- **ggml-org**（`--model qwen4-35b-ggml`）: 1 つの量子化が 1 ファイルで、テーブルも中に入っています（Q4_K_M では Q5_0、Q8_0 では Q8_0）。
+- サンプリングはモデルカードどおり（temperature 1.0、top_p 0.95、top_k 20）です。チャットテンプレートの
+  reasoning effort（`xhigh` / `high` / `low` / `off`）はそのまま渡します。
+
+測定: RTX 5090（全部 VRAM、4K プロンプトのあと greedy で 512 トークン、decode、3 回の中央値）
+
+| ファイル | サイズ | VRAM | decode tok/s | プロンプト tok/s |
+| --- | --- | --- | --- | --- |
+| unsloth UD-Q4_K_XL + テーブル | 24.7 + 11.5 GB | 約 25 GB | 220.9 | 約 3,600 |
+| unsloth UD-IQ2_XXS + テーブル | 11.9 + 11.5 GB | 約 12 GB | 240.5 | 約 3,800 |
+| ggml-org Q4_K_M | 36.0 GB | 約 23 GB | 222.0 | 約 3,700 |
+
+**DFlash 2 ドラフター**（v1.3.246。入る GPU では既定でオン）: RadixArk の
+[Qwen4-35B-A3B-Dflash2](https://huggingface.co/RadixArk/Qwen4-35B-A3B-Dflash2)（SGLang 向けの BF16、0.79 GB。リポジトリに
+ライセンスの記載はありません）が 1 回に最大 7 トークンを下書きします。本体が 1 つのウィンドウでまとめて確かめ、本体自身の
+トークンを残すので、答えはドラフターなしと同じです。`--model qwen4-35b` でダウンロードし（コミット固定、サイズと SHA-256 を確認）、
+0.42 GB の Q8_0 GGUF に変換し（`tools/q4_dflash2_convert.py`）、ファイルとドラフターが NVIDIA GPU 1 枚の VRAM に入るときは
+設定ファイルに `STRATA_Q4X_DFLASH` を書きます（VRAM +約 0.5 GB）。`--no-dflash` で外し、`--dflash` で小さい GPU でも入れます。
+5 層のドラフターは本体の 19〜35 層（次の層が読む hyper-connection の混合）を読み、ブロックの中は causal に注意します。
+ウィンドウの幅は、Qwen3.8-27B と同じく、下書きの確信度（実測で較正）と実測のウィンドウ時間から決めます。下書きした回が
+下書きなしより遅い間はドラフターを休ませます（Inkling の DSpark と同じゲート。早めの打ち切りは使わない。`STRATA_INK_DSPARK_GATE=0` で無効）。
+日本語の文章では下書きの約 45%、コードでは約 80% が残ります。
+
+測定: RTX 5090（全部 VRAM、greedy で 512 トークン、decode、3 回の中央値。n-gram の下書きだけと、その上にドラフターを足したときの比較。
+トークンは同じ）
+
+| ファイル | プロンプト | n-gram tok/s | DFlash 2 tok/s | | DFlash 1 回で残る下書き |
+| --- | --- | ---: | ---: | ---: | ---: |
+| UD-Q4_K_XL | コード（LRU キャッシュのモジュール） | 232.7 | **374.1** | +60.8% | 3.1 |
+| UD-Q4_K_XL | 4K の英語プロンプトのあと | 218.3 | **260.9** | +19.5% | 1.7 |
+| UD-Q4_K_XL | 日本語（日本の四季） | 222.4 | 216.3 | -2.8% | 0.6 |
+| UD-IQ2_XXS | コード | 250.5 | **311.4** | +24.3% | 1.6 |
+| UD-IQ2_XXS | 4K の英語プロンプトのあと | 241.0 | **258.7** | +7.4% | 1.4 |
+| UD-IQ2_XXS | 日本語 | 257.3 | 253.7 | -1.4% | 0.8 |
+
+（UD-Q4_K_XL の 4K と日本語の行は、ドラフターなしとありを同じ回に交互に測りました。）ゲートなしでは日本語が -10%（200.2 tok/s）でした。
+ドラフターは BF16 のモデルで学習されているので、2 ビットのファイルでは残る下書きが半分ほどになります。
+greedy の答えはドラフターの有無で同じトークンです（4K プロンプトは `STRATA_DETERMINISTIC=1` で確認。通常モードでは CPU レーンの
+タイミングで n-gram 同士でも途中から分かれます）。シード付きのサンプリングでも同じでした（コード、T 1.0 / top_p 0.95 / top_k 20:
+221.6 → 260.0 tok/s）。`STRATA_Q4X_DFLASH_CJK`（0.33）: 直前 16 トークンのうち、かな / CJK の割合がこれを超える間はドラフターを休ませます（0: 休ませない）。
+GPU 1 枚のときだけです。
+
+UD-Q4_K_XL で、モデルの numpy 参照実装（`ref/qwen4.py`）と照合しました。層ごとの値は 1〜2% の範囲で一致します。
+食い違いが出るのはエキスパートの選び方が分かれたときで、8 位付近の 2 つのエキスパートのルーター得点の差が 0.01 程度しかない場合です。
+英語と日本語のチャットは、3 つのファイルすべてで正しく答えます。
+
+```sh
+./setup-deepseek.sh --model qwen4-35b --download-model                       # UD-Q4_K_XL（24.7 GB）+ テーブル（11.5 GB）
+./setup-deepseek.sh --model qwen4-35b --quant UD-IQ2_XXS --download-model    # UD-IQ2_XXS（11.9 GB）+ テーブル
+./setup-deepseek.sh --model qwen4-35b-ggml --download-model                  # ggml-org Q4_K_M（36.0 GB）
+```
 
 ## Ornith-1.5-122B
 
@@ -1611,6 +1778,39 @@ Gemma に思考の段階はありません）。思考（`<|channel>thought ... 
 Anthropic のツール呼び出しとして返ります。結果は同じターンの `<|tool_response>response:NAME{...}` として戻します。速度と確認:
 RTX 5090 で生成 202 tok/s（UD-Q4_K_XL、4K プロンプト、全部 VRAM）、12 GB に絞って 173。プロンプトはいまは 1 トークンずつです（[docs/MODELS](MODELS.ja.md#gemma-4-26b-a4bベータ)）。まだのもの: リポジトリの MTP ドラフター、画像、AMD（HIP）。
 
+## Xing4.1-Preview（ベータ）
+
+エンジンは XingChen-AGI の [Xing4.1-Preview](https://huggingface.co/XingChen-AGI/Xing4.1-Preview)（Apache-2.0、全体 285B・動くのは
+17B。GGUF のアーキテクチャ `deepseek32` で、形は DeepSeek V3.2 と同じ: DSA インデクサ付きの MLA 45 層。2,048 位置を超えると、
+各クエリはインデクサが選んだ上位 2,048 位置を見ます。最初の 3 層は密な FFN、残りの 42 層は 256 エキスパートの上位 8 と共有 1）を
+動かします。1 トークンずつの経路と、一括のプロンプト経路の両方があります。MLA の層は潜在の行だけを持ちます（V のキャッシュなし）。
+私たちの [zephel01/Xing4.1-Preview-32G96G-GGUF](https://huggingface.co/zephel01/Xing4.1-Preview-32G96G-GGUF)（91.9 GB、
+GPU 32 GB + RAM 96 GB 向け。公式の FP8 のチェックポイントを BF16 に戻してから作りました。MoE の 42 層すべての routed
+エキスパートを IQ2_XS、ほかはすべて Q8_0。imatrix は私たちのもので 421,888 トークン。Xing 自身のテンプレートで書いた日本語中心の
+チャットに、英語・中国語・日本語・コード・数学を混ぜたもの）は `./setup-deepseek.sh --model xing41` で入ります（ファイルを
+Hugging Face の SHA-256 で確かめ、パックし、`abyss-xing41-32g96g.json` を書きます。文脈 32,768、temperature 0.8 / top_p 0.95、
+`STRATA_GLM_RAM_GB` は RAM − 34 GB（94 GB で 60、123 GB で 89））。モデルカードの `repetition_penalty` 1.05 は効きません（この経路の
+エンジンにペナルティがないため）。NVIDIA だけ: AMD の GPU ではまだ動かしていません。GPU 1 枚: 層の分割はありません。
+
+**思考のオン／オフ。** テンプレート自身の `enable_thinking` です。既定はオンで、`reasoning_effort: "none"` または
+`chat_template_kwargs: {"enable_thinking": false}` でオフ（プロンプトは `<_bot></think>` で終わります）。思考の段階はありません:
+low / high / max はどれも同じように考えます。ターンの終わりは `<_end>`。速度は RTX 5090（PCIe Gen4 x4）+ RAM 段 60 GB、iGPU
+レーンなしで、生成 30.8 tok/s、4K のプロンプト 590 tok/s（3 回の中央値。エキスパートは VRAM のプールと RAM 段にすべて収まり、SSD からは読みません）。
+32K のプロンプト（1 回）では、生成 16.7 tok/s、プロンプト 1,226 tok/s。4 層だけの Q8_0 のテストファイルで、モデルの計算を float64 で
+書いた参照と比べて KL 0.00017（英語・日本語・コードのプロンプト。トークン経路もプロンプト経路も）。文脈を 32K にしているのは、
+このベータで確かめたのがそこまでだからです。もっと長くても読み込めますが、MLA の 45 層それぞれがキャッシュを VRAM に持つので、
+128K では 32K より約 6 GB 多く使い、その分エキスパートが VRAM から外れます。まだのもの: MTP ドラフター（MTP 層はファイルに
+入っています。エキスパートは IQ4_XS、ほかは Q8_0。ただしパックには入れません）、ツール呼び出し（モデルの
+`<tool_call>NAME<param_key>..</param_key><param_value>..</param_value>` の形を、まだ OpenAI / Anthropic のツール呼び出しとして
+読めません）、会話のスロット（一度に 1 つの会話）、画像、AMD（HIP）。
+
+**向いている使い方。** XingChen-AGI は Xing4.1-Preview を、エージェントでのコーディングと長いエージェント作業向けに作っています。
+モデルカード（作り手自身の計測）では、SWE-Bench Pro V2（Hard51）が 74.5（DeepSeek-V4-Flash-0731 は 60.8、GLM-5.3-Flash は
+72.7）、Terminal-Bench 2.1 が 80.8、AutomationBench が 52.3 です。私たちの 32G96G は、私たちの小さなコードの課題 5 問（Python 3 問。
+うち 1 問は日本語で依頼、JavaScript、SQL。目で確認）すべてで動くコードを書きました。弱いのは日本語の固有名詞です: 私たちの
+日本語の事実の質問 12 問で正解は 8 問（Q8_0 の元ファイルは 11 問）。川・山・作家の名前が崩れます（例: 信濃川が 信濺川 に）。
+モデルカードの対応言語は中国語と英語だけです。日本語で使うなら、DeepSeek V4.1（`--model v41`）か Qwen3.8 をおすすめします。
+
 ## EXL3 量子化（GLM-5.3-Flash）
 
 v1.3.35 から、エンジンは [exllamav3](https://github.com/turboderp-org/exllamav3) の EXL3 量子化の GLM-5.3-Flash も、
@@ -1919,7 +2119,7 @@ v1.3.71 から、動かしながらモデルの拒否の方向を取り除けま
 | `STRATA_SNAP_AT` | オン | サーバー: 会話の状態を、プロンプトの最後のトークンの手前ではなく、最後のメッセージの終わり（GEN キー `snap_at=`）で取っておく。次のターンが前の答えを書かれたとおりに送り返さなくても、そこから続きを読む。`max_tokens` で考えている途中に切れて答えが空のターンは描画されないため、これまでは次のターンで会話を全部読み直していた（#59）。DeepSeek V4 / V4.1 は 1 トークン手前（テンプレートが続けて来たユーザーのメッセージをつなぐため）。`0`: 最後のトークンの手前（従来どおり） |
 | `STRATA_GLM_SLOTS` | 4（GLM-5.3）、8（Qwen3.8 / Ornith / Qwen3.8-27B / Ling-3.2-air / Inkling 2 Mini） | 会話スロット。エンジンが持つ会話は 1 つで、それを続けないリクエストが来ると、その会話をいったん退避し、続きにあたるスロット（トークン列がプロンプトの先頭と完全に一致する、いちばん長いもの）を戻す。交互に動くチャットや、Claude Code のメインスレッドとサブエージェントが、互いのプロンプトを読み直さなくなる。GLM-5.3 はファイル。Qwen3.8 / Ornith / Qwen3.8-27B はまずホストの RAM（`STRATA_GLM_SLOT_RAM_GB`）、あふれたらファイル。スロットには delta-net の状態と全アテンション層のキャッシュ行が入る（Qwen3.8 UD-IQ3_XXS、3.6 万トークンで 1.05 GB）。RTX 5090、Qwen3.8 UD-IQ3_XXS、3 万トークンのメインと 2 万トークンのサブエージェントが交互: 戻るたびのプロンプト 11.1 秒 → 0.2 秒（退避と復元に +0.1〜0.3 秒）。スロットから戻した状態は、その会話自身のスナップショットと同じ（同じトークンが続く）。Ling-3.2-air: KDA の状態と conv 行、MLA 層の潜在キャッシュ行で、79 MB + 1 トークン 8.2 KB（3.57 万トークンで 0.37 GB）。RTX 5090、bartowski Q4_K_M、1〜3.6 万トークンのスレッド 4 本が交互: 戻ったスレッドが答え始めるまで 7.1〜19.2 秒 → 2.1〜3.8 秒、どの回答もそのスレッド単独と同じ。Inkling 2 Mini（v1.3.222 から）: スナップショット（短い畳み込みの状態と window 層の ring）、full 層の K / V の行、DSpark ドラフターの文脈（その ring。戻ったスレッドは単独のときと同じように下書きする）で、ホストの RAM に 約 0.5 GB + 1 トークン約 37 KB（7〜10K トークンで 0.79〜0.90 GB、30K で 1.64 GB、41K で 2.01 GB）。VRAM は使わない（エキスパートプールはスロットの有無で同じ）。`--parallel` が 2 以上のときは無効（各レーンが自分の会話を持つ）。RTX 5090、UD-Q4_K_XL、`--max-context 65536`、ドラフターあり、4 本のスレッド（英語 / 日本語 / コード 7〜10K トークン、英語 30K）が交互、1 ターン 256 トークン: 戻ったスレッドが答え始めるまで 0.89〜1.16 秒 → 0.36〜0.72 秒（7〜10K）、3.56〜3.58 秒 → 0.49 秒（30K）、ターン全体 2.0〜2.4 秒 → 1.2〜1.8 秒、4.7〜4.9 秒 → 1.6〜1.7 秒。41K のスレッドは 4.95〜4.98 秒 → 0.54〜0.72 秒。12 GB に制限（`STRATA_GLM_VRAM_GB=12`）: 3.37〜3.73 秒 → 1.69〜2.05 秒、7.73〜7.75 秒 → 1.87〜1.93 秒。どの回答もそのスレッド単独と md5 が同じ（全部 VRAM のとき。12 GB は `STRATA_DETERMINISTIC=1` で確認）。スレッドを頭から読み直すと、続きから読むのとはビットが変わる。会話は来たときの API キーのもので、別のキーのリクエストには戻さない。DeepSeek V4.1（ファイル）と GLM-5.3 は画像を含む会話も退避する。スロットは画像の行の指紋を持ち、そこまで同じ画像を持つプロンプトだけが取り戻す。ほかのモデルでは画像を含む会話は退避しない（M-RoPE の位置がトークンと一致しないため）。DeepSeek V4 と、複数 GPU に分けたモデルでは無効。`0`: 無効（会話 1 つ、従来どおり） |
 | `STRATA_GLM_SLOT_RAM_GB` | 自動 | Qwen3.8 / Ornith / Qwen3.8-27B のスロットが使う RAM（pinned のホストメモリ、RAM 層とは別）。自動 = 最初のスロットを退避したときの空きメモリの 4 分の 1、最大 8 GB。退避後にマシンの空きメモリが 8 GB を切るときは RAM に置かない。上限を超えると、いちばん長く使っていないスロットからファイルへ移す（戻すのに 1 GB あたり約 0.3 秒）。`0`: ファイルのみ（GLM-5.3 は常にこれ） |
-| `STRATA_GLM_SLOT_GB` / `STRATA_GLM_SLOT_DIR` / `STRATA_GLM_SLOT_MIN` | 16 / `<pack>/slots` / 1024 | スロットのファイル。合計この GB まで（超えたら古いものから消す）、このフォルダ（`STRATA_GLM_SLOT_KEEP` でなければ起動時に空にする）、ドライブの空きが 8 GB を切るときは書かない。`_MIN` トークンより短い会話は退避しない |
+| `STRATA_GLM_SLOT_GB` / `STRATA_GLM_SLOT_DIR` / `STRATA_GLM_SLOT_MIN` | 16 / `<pack>/slots` / 1024 | スロットのファイル。合計この GB まで（超えたら古いものから消す）、このフォルダ（`STRATA_GLM_SLOT_KEEP` でなければ起動時に空にする）、ドライブの空きが 8 GB を切るときは書かない。`_MIN` トークンより短い会話は退避しない。model の中の会話より `_MIN` トークン以上長く prompt を覆うスロットがあれば、そちらを戻す（最初の turn を送り直しても、長い会話が隠れない） |
 | `STRATA_GLM_SLOT_KEEP` / `STRATA_GLM_SLOT_DAYS` | オフ / 7 | `1`: スロットをエンジンの終了後も残す。終了時に会話をファイルへ書き、次の起動で戻す（`_DAYS` 日使われなかったファイルと、別のモデルのファイルは消す） |
 | `STRATA_GLM_THINK_RESERVE` | 1024 | （サーバー）思考が回答のために必ず残すトークン数（リクエストの `max_tokens` の半分まで） |
 | `STRATA_GLM_END_GUARD` | 1 | （サーバー）ターンの終わりの見張り。思考の途中でターンが終わったら思考を閉じて続け、思考の直後に回答なしで終わったら次に確率の高いトークンで続ける（どちらも 1 回だけ。強く量子化したモデルの空の回答の対策）。`0` で切る |
@@ -2061,7 +2261,7 @@ v1.3.71 から、動かしながらモデルの拒否の方向を取り除けま
 | `STRATA_INK_DSPARK_N` | 7 | drafter が 1 ステップに出す下書きの数（1〜7。窓は今の token と最大 7 個の下書きを確かめ、幅はコスト表で決める） |
 | `STRATA_INK_DSPARK_CTX` | 32768 | drafter の global attention 層が context の K/V を何位置分持つか（context 長で頭打ち。他の 2 層は 1,024 位置の窓） |
 | `STRATA_INK_DSPARK_DEFER` | 1 | 1 token ずつ進んだ位置の drafter の文脈の行を、accumulator にためておき（最大 64 行）、次の下書き・verify window・プロンプトの chunk の前にまとめて 1 回で書き込む。token ごとに後ろで走っていた書き込み（小さい起動 約 12 本）の代わり。行も下書きも同じ。ゲートが drafter を休ませている間（散文・日本語）は書き込みがほぼなくなる: RTX 5090、決定モードの散文 175.1 -> 176.3 tok/s。`0`: token ごとに書き込む |
-| `STRATA_INK_DSPARK_GATE` | 1 | drafter のゲート: 下書きを出した 16 ステップごとに、その token 数 ÷ 時間（下書き + token か窓）を 1 token ずつの速さと比べる。下書きが負けたら drafter を 32、64 … 512 ステップ休ませ（1 token ずつ。prompt lookup の繰り返しは試す）、また測る。1 token ずつの速さは下書きなしのステップで測る（`STRATA_INK_DSPARK_PROBE`）。Inkling の token は CUDA graph 1 つ（RTX 5090 で約 5.4 ms）なので、下書き 1 回の約 1.1 ms は散文・日本語では元が取れない。残る token はどちらでも本体のもの。`0`: 毎ステップ下書きする |
+| `STRATA_INK_DSPARK_GATE` | 1 | drafter のゲート: 下書きを出した 16 ステップごとに、その token 数 ÷ 時間（下書き + token か窓）を 1 token ずつの速さと比べる。下書きが負けたら drafter を 32、64 … 512 ステップ休ませ（1 token ずつ。prompt lookup の繰り返しは試す）、また測る。1 token ずつの速さは下書きなしのステップで測る（`STRATA_INK_DSPARK_PROBE`）。Inkling の token は CUDA graph 1 つ（RTX 5090 で約 5.4 ms）なので、下書き 1 回の約 1.1 ms は散文・日本語では元が取れない。残る token はどちらでも本体のもの。Qwen4-35B-A3B の DFlash 2 ドラフター（未リリース）にも使う（早めに打ち切る規則 `STRATA_INK_DSPARK_GATE_EARLY` は使わない）。`0`: 毎ステップ下書きする |
 | `STRATA_INK_DSPARK_GATE_EARLY` | 4 | ゲートの早めの負け判定: 測定中に下書きをこの回数出した時点（16 未満）で、速さが 1 token ずつの 0.85 倍を下回ったら負けとして測定を打ち切る。散文・日本語で drafter が早く休む。`0`: 常に 16 回まで測る |
 | `STRATA_INK_DSPARK_GATE_FIRST` | 0 | 答えの最初のこの数のステップは drafter を使わない（1 token ずつ）。そのあとでゲートが測り始める（試験用） |
 | `STRATA_INK_DSPARK_GATE_AFTER0` | 0 | 下書きを出して 1 つも使わなかったステップの後、この数のステップ drafter を休ませる（試験用） |

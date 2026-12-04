@@ -73,10 +73,11 @@ void Glm5Model::qwen35_bind(int il, std::string& missing) {
     };
     const auto q = [&](const char* n, int64_t n_in, int64_t n_out) -> WSlot {
         auto it = ws_map_.find(P + n);
-        if ((it == ws_map_.end() || it->second.type == 0) && (g.q4x || (g.qwen35() && g.n_expert == 0 && !g.laguna))) {
+        if ((it == ws_map_.end() || it->second.type == 0) && (g.q4x || (g.qwen35() && !g.laguna))) {
             // ISTA-DASLab's GSQ-RCO Qwen3.8 keeps the hyper-connections and ssm_alpha / beta in BF16 (the pack's BF16
             // arena): the GEMVs take BF16 rows with the float activation every job here passes beside its q8_1.
             // unsloth's Qwen3.8-27B files too: F32 ssm_alpha / beta (Q4_0, Q4_1), BF16 attention rows (UD-Q8_K_XL, BF16)
+            // peculiar-ragdoll's Cyber-Tiel-Coder-35B-A3B (qwen35moe, unsloth UD): F32 ssm_alpha / beta in an MoE file too
             const auto b = w16_.find(P + n);
             if (b != w16_.end()) return WSlot{nullptr, gf::kTypeBF16, b->second, n_in, n_out};
             const auto f = w_.find(P + n);   // (a small BF16 matrix - the injects - is widened to F32 at load)
@@ -104,7 +105,7 @@ void Glm5Model::qwen35_bind(int il, std::string& missing) {
         }
     } else {
         Ly.attn_norm = f32("attn_norm.weight");
-        Ly.post_norm = f32(g.laguna || g.ling ? "ffn_norm.weight" : "post_attention_norm.weight");   // (laguna, ling: pre-norms only)
+        Ly.post_norm = f32(g.laguna || g.ling || g.ds32 ? "ffn_norm.weight" : "post_attention_norm.weight");   // (laguna, ling, ds32: pre-norms only)
         if (g.loop && g.kind(il) != 0) {   // SenseNova-Loop: the mHC routers (the first visit's on a second visit)
             Ly.mhc_w[0] = f32("mhc_attn.weight");
             Ly.mhc_b[0] = f32("mhc_attn.bias");
@@ -114,6 +115,10 @@ void Glm5Model::qwen35_bind(int il, std::string& missing) {
     }
     if (g.ling) {   // (ling: KDA / MLA - ling_fast_path.cu)
         ling_bind(il, missing);
+        return;
+    }
+    if (g.ds32) {   // (ds32: MLA + DSA indexer, no shared-expert gate - ds32_fast_path.cu)
+        ds32_bind(il, missing);
         return;
     }
     if (g.laguna) {   // every layer attention: q (no gate half), k, v, the per-head gate, out; q / k norms
@@ -260,7 +265,8 @@ bool Glm5Model::qwen35_alloc(std::string& err) {
                          g.laguna ? " (--kv int8 is)" : "");
     }
     const size_t row_k = q35_kv_ != 0 ? (size_t) g.attn_head_kv * q35::kv_row_bytes(q35_kv_, false) : KV * 2;
-    const size_t row_v = q35_kv_ != 0 ? (size_t) g.attn_head_kv * q35::kv_row_bytes(q35_kv_, true) : KV * 2;
+    // (ds32: an MLA layer's one latent cache - kc's rows of 576 FP16 - and no V cache at all)
+    const size_t row_v = g.ds32 ? 0 : q35_kv_ != 0 ? (size_t) g.attn_head_kv * q35::kv_row_bytes(q35_kv_, true) : KV * 2;
     const size_t state_b = al(S * HV * S * 4), conv_b = al(C * (size_t) (g.d_conv - 1) * 4), cache_b = al(ctx * row_k) + al(ctx * row_v);
     int n_rec = 0, n_attn = 0;
     for (int il = l0_; il < lt_; ++il) (F->L[(size_t) il].recr ? n_rec : n_attn) += 1;   // (lt_: the NextN block too)
@@ -299,7 +305,7 @@ bool Glm5Model::qwen35_alloc(std::string& err) {
             erows.push_back(r);
         } else {
             erows.push_back(row_k);
-            erows.push_back(row_v);
+            if (row_v != 0) erows.push_back(row_v);
         }
     }
     std::vector<void*> eptr;
@@ -348,10 +354,10 @@ bool Glm5Model::qwen35_alloc(std::string& err) {
             Ly.vc = (uint16_t*) take((size_t) Ly.lag_ring * g.attn_head_kv * strata::kernels::lag::kv_row_bytes(q35_kv_));
         } else if (!eptr.empty()) {
             Ly.kc = (uint16_t*) eptr[ei++];
-            Ly.vc = (uint16_t*) eptr[ei++];
+            Ly.vc = row_v != 0 ? (uint16_t*) eptr[ei++] : nullptr;
         } else {
             Ly.kc = (uint16_t*) take(ctx * row_k);
-            Ly.vc = (uint16_t*) take(ctx * row_v);
+            Ly.vc = row_v != 0 ? (uint16_t*) take(ctx * row_v) : nullptr;
         }
     }
     F->q35_qkv = (float*) take(C * 4);
@@ -439,13 +445,22 @@ bool Glm5Model::qwen35_alloc(std::string& err) {
     if (g.ling && !ling_alloc(err)) return false;
     if (g.raon && !raon_alloc(err)) return false;
     if (g.giga && !giga_alloc(err)) return false;
+    if (g.ds32 && !ds32_alloc(err)) return false;
     if (g.memt && !memt_alloc(err)) return false;
     if (prism_on()) {   // (PrismML's Ternary Bonsai: the signs, the scratch, the F32 alpha / beta rows rotated once)
         if (!prism_alloc(err)) return false;
         for (int il = l0_; il < l1_; ++il)
             if (!prism_weights(il, err)) return false;
     }
-    if (g.q4x && l0_ <= 1 && 1 < l1_ && !q4x_ple_setup(err)) return false;
+    if (g.q4x && g.q4x_ple >= 0 && l0_ <= g.q4x_ple && g.q4x_ple < l1_ && !q4x_ple_setup(err)) return false;
+    if (g.q4x && g.q4x_ple < 0) {   // (no ple.layers: a file with PLE tensors all the same would run without them)
+        for (int il = l0_; il < l1_; ++il)
+            if (ws_map_.count("blk." + std::to_string(il) + ".ple_key.weight") != 0 ||
+                w16_.count("blk." + std::to_string(il) + ".ple_key.weight") != 0) {
+                err = "qwen4exp: blk." + std::to_string(il) + ".ple_* tensors but no ple.layers key";
+                return false;
+            }
+    }
     if (g.q4x && !q4x_qsa_setup(err)) return false;
     if (g.qsa27 && !q27_qsa_setup(err)) return false;
     // (STRATA_Q4X_DFLASH: DFlash 2 replaces the MTP layer - the two drafters never run together)
@@ -472,9 +487,11 @@ bool Glm5Model::q4x_qsa_setup(std::string& err) {
     const Glm5Geometry& g = g_;
     namespace k = strata::kernels;
     const k::QsaShapes sh = k::qsa_real_shapes();
-    if (g.n_head != sh.n_head || g.attn_head_kv != sh.n_head_kv || g.head_dim != sh.head_dim || g.n_rot != sh.n_rot ||
+    // (the query heads are the attention kernels' argument: Flash-Next 24 / 2, Qwen4-35B-A3B 16 / 2; the indexer's
+    // geometry and the head width are the kernels' constants)
+    if (g.attn_head_kv != sh.n_head_kv || g.n_head % g.attn_head_kv != 0 || g.head_dim != sh.head_dim || g.n_rot != sh.n_rot ||
         g.idx_heads != sh.idx_n_head || g.idx_key != sh.idx_dim || g.idx_top_k != sh.idx_top_k) {
-        err = "qwen4exp: the QSA kernels take Qwen3.8-Flash-Next's attention geometry";
+        err = "qwen4exp: the QSA kernels take Qwen3.8-Flash-Next's indexer and head geometry";
         return false;
     }
     const int64_t ctx = std::max<int64_t>(max_ctx_, 1);
@@ -648,10 +665,22 @@ bool Glm5Model::q4x_ple_setup(std::string& err) {
     const Glm5Geometry& g = g_;
     namespace k = strata::kernels;
     const int E = g.n_embd, HE = g.hc * E;
-    if (E != k::NG_N_EMBD || HE != k::NG_HC_DIM) {
-        err = "qwen4exp: the PLE kernels take n_embd 2560 and 4 streams";
+    if (g.hc != k::NG_HC || E % 256 != 0 || E > 4096 || E != k::PLE_N_HEADS * g.ple_hd) {
+        err = "qwen4exp: the PLE kernels take 4 streams, n_embd a multiple of 256 up to 4096 and 16 table rows of "
+              "n_embd / 16";
         return false;
     }
+    if (g.ple_hash) {   // the file's hash constants (Qwen4); without the keys, Flash-Next's own
+        for (int i = 0; i < k::NGRAM_SIZE; ++i) F->ple_c.mult[i] = g.ple_mult[i];
+        for (int h = 0; h < k::PLE_N_HEADS; ++h) {
+            F->ple_c.vocab[h] = g.ple_vocab[h];
+            F->ple_c.offset[h] = g.ple_off[h];
+        }
+    } else {
+        F->ple_c = k::ple_artifact_consts();
+    }
+    F->ple_c.eos = g.ple_eos;
+    F->ple_c.head_dim = g.ple_hd;
     const auto wq = [&](const char* n, int64_t n_in, int64_t n_out, WSlot& out) {
         const auto it = ws_map_.find(n);
         if (it == ws_map_.end() || it->second.type == 0) {   // ISTA-DASLab's GSQ-RCO: key / value in BF16
@@ -669,13 +698,14 @@ bool Glm5Model::q4x_ple_setup(std::string& err) {
         const auto it = w_.find(n);
         return it == w_.end() ? nullptr : it->second;
     };
-    const float* conv = wf("blk.1.ple_conv1d.weight");
-    F->ple_w.norm_key = wf("blk.1.ple_norm_key.weight");
-    F->ple_w.norm_query = wf("blk.1.ple_norm_query.weight");
-    F->ple_w.norm_conv = wf("blk.1.ple_norm_conv.weight");
-    if (!wq("blk.1.ple_key.weight", E, HE, F->ple_key_w) || !wq("blk.1.ple_value.weight", E, E, F->ple_val_w) ||
+    const std::string B = "blk." + std::to_string(g.q4x_ple) + ".";   // (ple.layers: Flash-Next's 1)
+    const float* conv = wf((B + "ple_conv1d.weight").c_str());
+    F->ple_w.norm_key = wf((B + "ple_norm_key.weight").c_str());
+    F->ple_w.norm_query = wf((B + "ple_norm_query.weight").c_str());
+    F->ple_w.norm_conv = wf((B + "ple_norm_conv.weight").c_str());
+    if (!wq((B + "ple_key.weight").c_str(), E, HE, F->ple_key_w) || !wq((B + "ple_value.weight").c_str(), E, E, F->ple_val_w) ||
         conv == nullptr || F->ple_w.norm_key == nullptr || F->ple_w.norm_query == nullptr || F->ple_w.norm_conv == nullptr) {
-        err = "qwen4exp: blk.1.ple_* (key / value served natively, the norms and the conv) are missing - pack with "
+        err = "qwen4exp: " + B + "ple_* (key / value served natively, the norms and the conv) are missing - pack with "
               "tools/iq_pack.py --fast";
         return false;
     }
@@ -724,13 +754,19 @@ bool Glm5Model::q4x_ple_setup(std::string& err) {
     }
     F->ple.reset(new k::PleTable());
     k::PleIoOptions io;
+    io.head_dim = g.ple_hd;
     if (!F->ple->open(ple_gguf_, err, io)) {
         err = "qwen4exp: the PLE table (" + ple_gguf_ + "): " + err;
         F->ple.reset();
         return false;
     }
+    if (F->ple->rows() < F->ple_c.offset[k::PLE_N_HEADS - 1] + F->ple_c.vocab[k::PLE_N_HEADS - 1]) {
+        err = "qwen4exp: the PLE table (" + ple_gguf_ + ") has fewer rows than the hash reaches";
+        F->ple.reset();
+        return false;
+    }
     F->ple_toks.assign((size_t) std::max<int64_t>(max_ctx_, 1), -1);
-    F->ple_il = 1;
+    F->ple_il = g.q4x_ple;
     std::fprintf(stderr, "qwen4exp: CUDA%d PLE table %llu rows from %s (direct reads)\n", dev_,
                  (unsigned long long) F->ple->rows(), ple_gguf_.c_str());
     return true;
@@ -752,7 +788,7 @@ void Glm5Model::q4x_ple_spec(int32_t token, int64_t p) {
     if (!ple_spec_on() || F->ple == nullptr || q35_mtp_on() || dfl_ != nullptr || dsp_ != nullptr) return;
     if (F->ple_issued || p < 1 || (size_t) p >= F->ple_toks.size()) return;
     const int32_t prev[2] = {p >= 2 ? F->ple_toks[(size_t) p - 2] : -1, F->ple_toks[(size_t) p - 1]};
-    static const k::PleConsts consts = k::ple_artifact_consts();
+    const k::PleConsts& consts = F->ple_c;
     uint32_t rows[k::PLE_N_HEADS];
     k::ngram_rows(&token, prev, 1, consts, rows);
     F->ple->prefetch(rows, k::PLE_N_HEADS);
@@ -776,7 +812,7 @@ bool Glm5Model::q4x_ple_issue(int32_t token, int64_t p, std::string& err) {
     if (p >= 0 && (size_t) p < n) F->ple_toks[(size_t) p] = token;
     const int32_t prev[2] = {p >= 2 && (size_t) p - 2 < n ? F->ple_toks[(size_t) p - 2] : -1,
                              p >= 1 && (size_t) p - 1 < n ? F->ple_toks[(size_t) p - 1] : -1};
-    static const k::PleConsts consts = k::ple_artifact_consts();
+    const k::PleConsts& consts = F->ple_c;
     uint32_t rows[k::PLE_N_HEADS];
     k::ngram_rows(&token, prev, 1, consts, rows);
     if (spec_hit) {   // (the prefetch is in flight: the rows are issued before layer 1, from the cache)
@@ -836,8 +872,8 @@ bool Glm5Model::q4x_ple_apply(std::string& err) {
     b.normalized = F->ple_norm;
     b.conv = F->ple_conv;
     b.result = state_;       // (may equal hidden)
-    k::native_ple_postops(F->ple_kp, state_, F->ple_val, F->ple_hist, F->ple_w, b, (void*) s);
-    k::ple_history_advance(F->ple_hist, F->ple_norm, (void*) s);
+    k::native_ple_postops(F->ple_kp, state_, F->ple_val, F->ple_hist, F->ple_w, b, (void*) s, E);
+    k::ple_history_advance(F->ple_hist, F->ple_norm, (void*) s, HE);
     return true;
 }
 
@@ -1017,6 +1053,10 @@ bool Glm5Model::q35_slot_supported(std::string& why) const {
         why = "gigachat4's slots are not covered yet";
         return false;
     }
+    if (g_.ds32) {   // (its indexer keys are not in the snapshot yet)
+        why = "deepseek32's slots are not covered yet";
+        return false;
+    }
     if (g_.gem4) {   // (its caches' rows are not the qwen35 rows)
         why = "gemma4's slots are not covered yet";
         return false;
@@ -1039,7 +1079,7 @@ void Glm5Model::q35_slot_runs(int64_t n, std::vector<std::pair<void*, size_t>>& 
     for (int il = l0_; il < lt_; ++il) {   // (the NextN block's layer too)
         const auto& Ly = F->L[(size_t) il];
         if (Ly.recr || Ly.kc == nullptr) continue;
-        if (g.ling || g.raon || g.giga) {   // (ling's, raon's, giga's MLA layer: one latent cache, rows of 576 FP16 - its vc is not read)
+        if (g.ling || g.raon || g.giga || g.ds32) {   // (ling's, raon's, giga's, ds32's MLA layer: one latent cache, rows of 576 FP16 - its vc is not read)
             out.push_back({(void*) Ly.kc, N * KV * 2});
             continue;
         }
@@ -1444,7 +1484,7 @@ bool Glm5Model::q35_mtp_draft(int32_t y, int32_t* drafts, float* conf, std::stri
                          ple_pf && pos_ >= 1 ? F->ple_toks[(size_t) (pos_ - 1)] : -1, y, -1, -1, -1, -1, -1};
     const auto ple_prefetch = [&](int t) {   // column t's rows: its token pf_tok[t + 2] after pf_tok[t], pf_tok[t + 1]
         namespace kn = strata::kernels;
-        static const kn::PleConsts consts = kn::ple_artifact_consts();
+        const kn::PleConsts& consts = F->ple_c;
         uint32_t rows[kn::PLE_N_HEADS];
         kn::ngram_rows(&pf_tok[t + 2], &pf_tok[t], 1, consts, rows);
         F->ple->prefetch(rows, kn::PLE_N_HEADS);
@@ -2096,6 +2136,8 @@ bool Glm5Model::fast_qwen35_layers(int64_t p, std::string& err) {
         }
         if (g.ling) {
             if (!(Ly.recr ? fast_ling_kda(il, err) : fast_ling_mla(il, p, err))) return false;
+        } else if (g.ds32) {
+            if (!fast_ds32_mla(il, p, err)) return false;
         } else if (g.laguna) {
             if (!fast_laguna_attn(il, p, err)) return false;
         } else if (Ly.recr) {
@@ -2276,6 +2318,7 @@ bool Glm5Model::fast_q4x_layers(int64_t p, std::string& err) {
         q4x_trace(s, p, il, "a_R", state_, (int64_t) g.hc * g.n_embd);
         q4x_trace(s, p, il, "b_x", F->x, g.n_embd);
         if (dfl_ != nullptr) dflash_capture(il, state_, 1, 0, false, s);   // (DFlash 2's features)
+        if (dfl_ != nullptr) dflash_capture_x(il, F->x, 1, false, s);   // (Qwen4-35B-A3B's drafter: the mix)
         if (F->prof_on) F->mark("q4x_hc");
         if (dumps) {
             q35_dump(s, "hc_norm", il, F->q4_xn, (int64_t) g.hc * g.n_embd);
@@ -2303,9 +2346,12 @@ bool Glm5Model::fast_q4x_layers(int64_t p, std::string& err) {
             q35_dump(s, "hc_mixed2", il, F->x, g.n_embd);
             q35_dump(s, "hc_inject2", il, F->q4_inj[1], g.hc);
         }
-        if (!Ly.moe) { err = "qwen4exp: a dense FFN layer (not supported)"; return false; }
         q4x_trace(s, p, il, "d_x2", F->x, g.n_embd);
-        if (!fast_moe(il, pf_pending, err)) return false;
+        if (!Ly.moe) {   // (Qwen4 dense: the SwiGLU FFN on the mixer's x / xq, into F->ffn as the MoE's output)
+            if (!fast_dense_ffn(il, err)) return false;
+        } else if (!fast_moe(il, pf_pending, err)) {
+            return false;
+        }
         abl_out(il, 1, F->ffn, 1, g.n_embd, s);
         q4x_trace(s, p, il, "e_ffn", F->ffn, g.n_embd);
         if (dumps) q35_dump(s, "ffn_out", il, F->ffn, g.n_embd);
