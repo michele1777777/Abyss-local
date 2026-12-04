@@ -2158,9 +2158,10 @@ def main() -> int:
         ap.error(f"--model {a.model} has the quants {', '.join(model['quants'])}")
     if a.dspark and a.model != "v4":
         ap.error("--dspark: the DSpark drafter is set up for DeepSeek V4 only (V4.1: docs/deepseek41/README.md)")
-    if (a.dflash or a.no_dflash) and a.model not in ("qwen38", "qwen38-27b", "orcacyber-nano"):
-        ap.error("--dflash: the DFlash 2 drafters are Qwen3.8-Flash-Next's, Qwen3.8-27B's and OrcaCyber-Nano's (--model "
-                 "qwen38 / qwen38-27b / orcacyber-nano)")
+    if (a.dflash or a.no_dflash) and a.model not in ("qwen38", "qwen38-27b", "orcacyber-nano", "qwen4-35b",
+                                                     "qwen4-35b-ggml"):
+        ap.error("--dflash: the DFlash 2 drafters are Qwen3.8-Flash-Next's, Qwen3.8-27B's, OrcaCyber-Nano's and "
+                 "Qwen4-35B-A3B's (--model qwen38 / qwen38-27b / orcacyber-nano / qwen4-35b / qwen4-35b-ggml)")
     data = Path(a.data_dir).expanduser().resolve()
 
     S.step(1, "the PC")
