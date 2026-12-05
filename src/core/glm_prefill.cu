@@ -4859,6 +4859,7 @@ bool Glm5Model::prefill_half(int64_t p0, int T, std::string& err, const int32_t*
     for (int ia = l0_; ia < n_app; ++ia) {
         const int il = g.ink ? g.ink_app_phys(ia) : ia;
         const int il_next = g.ink ? (ia + 1 < n_app ? g.ink_app_phys(ia + 1) : l1_) : il + 1;
+        gpu_phase(s, "prefill", ia);
         progress_at("the prompt: layer", ia);   // a layer is the serve watchdog's heartbeat (issue #40)
         progress_beat();
         if (g.ink && ia > l0_ && prefill_layer_hook && !prefill_layer_hook(ia)) {   // (--parallel: others' decode)

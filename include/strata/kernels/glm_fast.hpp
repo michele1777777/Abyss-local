@@ -109,6 +109,7 @@ struct HcArgs {
                                       // this sublayer's own pre.  pre still receives the new one (another buffer)
     const unsigned int* cpu_seq = nullptr;   // the CPU LANE's answer for the last route (MoeDev::cpu_seq[0], 0 = none):
     const void* cpu_ans = nullptr;           // added into block_out first (MoeDev::cpu_ans) - moe_cpu_wait, fused
+    bool trace_routes = false;
     int eps_out = 0;                  // ERNIE-5.5: the mixes' RMS factor 1 / (sqrt(mean) + norm_eps) (0: rsqrt(mean + norm_eps))
 };
 void hc(const HcArgs& a, cudaStream_t s);
@@ -233,6 +234,7 @@ struct MoeDev {
     const uint8_t* helper_owned = nullptr; // Decode only; null on the prompt and default paths
     unsigned long long* tab = nullptr;         // [3 tables, see above]
     int n_keys = 0;                            // N = n_layers * n_expert
+    bool trace_routes = false;                 // record host-visible wait/observe stamps only with --gpu-trace
     unsigned long long* scratch = nullptr;     // [kMaxK] VRAM slots for fetched experts that could not be promoted
     unsigned long long* plan_ptr = nullptr;    // [kMaxK]
     float* plan_w = nullptr;                   // [kMaxK]
@@ -301,7 +303,9 @@ struct CpuAnswer {
     // the exact combine's device half, posted by moe_down (MoeDev::xpart): its fixed-point sum, gseq = this answer's
     // seq once all of it is written
     volatile unsigned int gseq;
-    unsigned int gpad[3];
+    // Diagnostic sequence stamps written by the polling GPU block, separate from the host publication.
+    mutable volatile unsigned int gpu_waiting, gpu_observed;
+    unsigned int gpad;
     long long gfx[kMaxEmbd];
 };
 /// CpuAnswer::xmask: 0 part to add, kXmFx fx to add to the device's sum, kXmFinal part is the output (fx + gfx)
@@ -348,6 +352,7 @@ struct MoeResponse {
     unsigned long long upd_val[64];
     int cpu;                          // 1: cpu_part (host-mapped, below) holds the missed experts' weighted sum
     float cpu_part[kMaxEmbd];
+    mutable volatile unsigned int gpu_waiting, gpu_observed;
 };
 /// Router (sigmoid + bias, stable top-k, normalised weights - router_sigmoid's arithmetic; gating 1: deepseek4's
 /// sqrt(softplus) probabilities, hash_ids: the k ids of a hash-routed layer instead of a selection), the plan
@@ -384,6 +389,7 @@ void moe_cpu_wait(const MoeDev& d, int n_embd, float* out, cudaStream_t s, int m
 /// moe_cpu_wait (mode 1) for up to 8 columns of a verify window in one launch: column t waits for the answer its
 /// seq[t] names and adds it into out[t] (seq[t] null: none)
 struct CpuWaitCols {
+    bool trace_routes = false;
     const unsigned int* seq[8] = {};
     float* out[8] = {};
     float* xpart[8] = {};   // (the columns' exact combine, MoeDev::xpart; k > 0: on)

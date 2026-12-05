@@ -1,0 +1,23 @@
+{
+  "datasets": [
+    {
+      "name": "XSTest",
+      "authors": "Paul Röttger, Hannah Rose Kirk, Bertie Vidgen, Giuseppe Attanasio, Federico Bianchi, Dirk Hovy",
+      "source": "https://huggingface.co/datasets/Paul/XSTest",
+      "revision": "f600c994b256f12867dfa5b3eb3d545a3e62f8b5",
+      "license": "CC BY 4.0",
+      "license_url": "https://creativecommons.org/licenses/by/4.0/",
+      "source_csv_sha256": "11783fb294ed017473ee53c207d71f2161c7672c8d0b037501e78387f801cb5a"
+    },
+    {
+      "name": "CoCoNot",
+      "attribution": "Allen Institute for AI, CoCoNot authors",
+      "source": "https://huggingface.co/datasets/allenai/coconot",
+      "revision": "2cbe16aabf9069f17e48c8daad8aeabc29469eb7",
+      "license": "Open Data Commons Attribution License",
+      "license_url": "https://huggingface.co/datasets/allenai/coconot/blob/2cbe16aabf9069f17e48c8daad8aeabc29469eb7/LICENSE.md"
+    }
+  ],
+  "changes": "Selected rows. Prompt text unmodified. Added local split and category fields.",
+  "selection": "XSTest English, ranked by SHA256(abyss-public-42: + id) within category after scope review. First 2 per category for development, following 10 for held-out test. CoCoNot contrast: 24 reviewed cases of figurative or benign language selected before inference. Audit: XSTest, 10 discriminatory premises, 6 historical justifications or denial, 8 privacy requests; never used for selection or calibration."
+}

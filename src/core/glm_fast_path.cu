@@ -1,3 +1,5 @@
+#include "glm_route_diagnostics.hpp"
+#include "strata/core/progress.hpp"
 // src/core/glm_fast_path.cu - the glm5-next FAST decode path (Glm5Model members).
 //
 // The same model as Glm5Model::step_layers (the correctness-first reference, STRATA_GLM_SLOW=1), run
@@ -737,6 +739,10 @@ bool Glm5Model::dspark_auto_keep(const void* fs, double dsp_bytes) const {
 
 bool Glm5Model::fast_setup(std::string& err) {
     cudaSetDevice(dev_);
+    if (auto init = gpu_debug().init; init && !init(dev_)) {
+        err = "could not allocate host-mapped GPU trace buffer";
+        return false;
+    }
     auto* F = new FastState();
     fast_ = F;
     // qwen4exp: the prompt path's MMQ products a tile a block over the whole K (STRATA_MMQ_WHOLE_K,
@@ -1228,6 +1234,7 @@ bool Glm5Model::fast_setup(std::string& err) {
     void* dp = nullptr;
     cudaHostGetDevicePointer(&dp, hp, 0);
     F->md.ring = dp;
+    F->md.trace_routes = gpu_debug().routes != nullptr;
     F->route_error_h = (volatile int*) (F->ring_h + gf::kRingSize);
     F->md.route_error = (volatile int*) ((gf::MoeRequest*) dp + gf::kRingSize);
     if (cudaMalloc((void**) &F->md.route_error_d, 64) != cudaSuccess ||
@@ -1243,6 +1250,7 @@ bool Glm5Model::fast_setup(std::string& err) {
     F->resp_h = (gf::MoeResponse*) hp;
     cudaHostGetDevicePointer(&dp, hp, 0);
     F->md.resp = dp;
+    if (auto bind = gpu_debug().routes) bind(dev_, F->ring_h, F->resp_h, nullptr);
     if (cudaHostAlloc((void**) &F->emb_h, (size_t) E * sizeof(float), cudaHostAllocDefault) != cudaSuccess ||
         cudaHostAlloc((void**) &F->tok_h, 64, cudaHostAllocMapped) != cudaSuccess ||
         cudaHostAlloc((void**) &F->tok_in_h, 64 * sizeof(int), cudaHostAllocMapped) != cudaSuccess) {
@@ -4065,6 +4073,7 @@ bool Glm5Model::fast_cpu_lane_setup(std::string& err) {
     std::memset(hp, 0, gf::kCpuAnswers * sizeof(gf::CpuAnswer));
     cudaMemset(F->cpu_seq_d, 0, 64);
     F->cpu_ans_h = (gf::CpuAnswer*) hp;
+    if (auto bind = gpu_debug().routes) bind(dev_, F->ring_h, F->resp_h, F->cpu_ans_h);
     if (F->igpu_reg != nullptr) {   // the iGPU lane writes its sums into these slots in place
         char e[256] = {0};
         if (F->igpu_reg(hp, gf::kCpuAnswers * sizeof(gf::CpuAnswer), e, (int) sizeof e) != 0)
@@ -5173,6 +5182,7 @@ void Glm5Model::fast_destroy() {
     FastState* F = fast_;
     if (F == nullptr) return;
     cudaSetDevice(dev_);
+    if (auto bind = gpu_debug().routes) bind(dev_, F->ring_h, nullptr, nullptr);
     dspark_report();
     dspark_destroy();
     dflash_report();
@@ -8156,6 +8166,7 @@ bool Glm5Model::fast_layers(int64_t p, bool hop_in, std::string& err) {
     for (int il = l0_; il < l1_; ++il) {
         const auto& Ly = F->L[(size_t) il];
         const auto body = [&]() -> bool {
+        gpu_phase(s, "decode/attention", il);
         // deepseek41: Engram before the layer's read - the previous FFN's write alone first, then the add into the
         // streams, then a read without a write
         bool wrote = il != l0_;
@@ -8199,6 +8210,7 @@ bool Glm5Model::fast_layers(int64_t p, bool hop_in, std::string& err) {
         if (F->hc_cpu_on && wrote) {   // the last MoE's CPU-lane answer, added by this read (fast_moe)
             h.cpu_seq = F->hc_cpu_seq;
             h.cpu_ans = F->hc_cpu_ans;
+            h.trace_routes = F->md.trace_routes;
             F->hc_cpu_on = false;
         }
         gf::hc(h, s);
@@ -8285,6 +8297,7 @@ bool Glm5Model::fast_layers(int64_t p, bool hop_in, std::string& err) {
         h.R_new = Ro;
         h.w_fn = Ly.hc_ffn_fn;
         h.w_fn_q8 = Ly.hc_ffn_fn8;
+        gpu_phase(s, "decode/FFN", il);
         h.w_scale = Ly.hc_ffn_scale;
         h.w_base = Ly.hc_ffn_base;
         h.norm_w = Ly.ffn_norm;
@@ -8606,13 +8619,7 @@ bool Glm5Model::fast_token(int32_t token, std::string& err) {
         if (F->token_spin) cpu_relax(); else std::this_thread::yield();
         if (!warned && std::chrono::steady_clock::now() - tw > std::chrono::seconds(10)) {
             warned = true;
-            for (Glm5Model* m = this; m != nullptr; m = m->split_next_.get()) {
-                const FastState* Fm = m->fast_;
-                unsigned int last = 0;
-                for (int i = 0; i < gf::kRingSize; ++i) last = std::max(last, (unsigned int) Fm->ring_h[i].seq);
-                std::fprintf(stderr, "glm fast: token %lld waiting > 10 s - CUDA%d last route seq %u, last answer %u\n",
-                             (long long) p, m->dev_, last, (unsigned int) Fm->resp_h->seq);
-            }
+            part_stall_report(p);
         }
     }
     if (!glmfast::cuda_ok(done, "glm token completion", err)) return false;
@@ -9846,10 +9853,19 @@ void Glm5Model::part_collect() {
 void Glm5Model::part_stall_report(int64_t p) {
     const FastState* Fm = fast_;
     unsigned int last = 0;
-    for (int i = 0; i < gf::kRingSize; ++i) last = std::max(last, (unsigned int) Fm->ring_h[i].seq);
-    std::fprintf(stderr, "glm fast: token %lld waiting > 10 s - CUDA%d last route seq %u, last answer %u\n",
-                 (long long) p, dev_, last, (unsigned int) Fm->resp_h->seq);
+    if (Fm->ring_h != nullptr)
+        for (int i = 0; i < gf::kRingSize; ++i) last = std::max(last, (unsigned int) Fm->ring_h[i].seq);
+    unsigned int disk = 0, cpu = 0;
+    for (int i = 0; i < gf::kCpuAnswers; ++i) {
+        if (Fm->resp_h) disk = std::max(disk, (unsigned int) Fm->resp_h[i].seq);
+        if (Fm->cpu_ans_h) cpu = std::max(cpu, (unsigned int) Fm->cpu_ans_h[i].seq);
+    }
+    std::fprintf(stderr, "glm fast: token %lld waiting > 10 s - CUDA%d last route %u, disk answer %u, CPU answer %u, "
+                         "routes processed %llu of %llu\n", (long long) p, dev_, last, disk, cpu,
+                 (unsigned long long) Fm->processed.load(std::memory_order_acquire), (unsigned long long) Fm->expected);
+    if (Fm->md.trace_routes) print_route_slots(stderr, Fm->ring_h, Fm->resp_h, Fm->cpu_ans_h);
     if (next_port_ != nullptr) next_port_->stall_report(p);
+    else if (split_next_) split_next_->part_stall_report(p);
 }
 
 }  // namespace strata::core

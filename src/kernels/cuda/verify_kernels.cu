@@ -5,6 +5,7 @@
 #include "strata/kernels/verify_kernels.hpp"
 
 #include <cuda_runtime.h>
+#include "glm_wait.cuh"
 
 #include <cstdio>
 #include <cstdlib>
@@ -427,7 +428,11 @@ void gdn_step_norm_multi(float* state, const float* h, int conv_channels, const 
 
 namespace {
 __global__ void wait_flag_ge_kernel(const volatile uint32_t* flag, uint32_t value) {
-    while (*flag < value) __nanosleep(100);
+    // A host staging operation may include slow disk I/O.
+    const auto start = glmf::moe_wait_clock();
+    while (*flag < value) {
+        glmf::moe_wait_poll(start, __func__, __FILE__, __LINE__, 180);
+    }
     __threadfence_system();
 }
 }  // namespace
@@ -476,7 +481,11 @@ __global__ void resident_plan_kernel(const int32_t* __restrict__ ids, int n, int
 }
 __global__ void wait_flag_ge_or_kernel(const volatile uint32_t* flag, uint32_t value, const volatile uint32_t* skip) {
     if (*skip == value) return;
-    while (*flag < value) __nanosleep(100);
+    // A host staging operation may include slow disk I/O.
+    const auto start = glmf::moe_wait_clock();
+    while (*flag < value) {
+        glmf::moe_wait_poll(start, __func__, __FILE__, __LINE__, 180);
+    }
     __threadfence_system();
 }
 __global__ void copy_i32_unless_kernel(int32_t* __restrict__ dst, const volatile int32_t* src, int n,

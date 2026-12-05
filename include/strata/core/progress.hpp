@@ -33,6 +33,19 @@ using DiagFn = void (*)(std::FILE*);
 inline std::atomic<DiagFn>& diag_pool_fn() { static std::atomic<DiagFn> f{nullptr}; return f; }
 inline std::atomic<DiagFn>& diag_verify_fn() { static std::atomic<DiagFn> f{nullptr}; return f; }
 
+// Installed once by the Linux CUDA executable before workers start. Other backends
+// can use the routing snapshot independently of the optional kernel recorder.
+struct GpuDebug {
+    bool (*init)(int) = nullptr;
+    void (*layer)(void*, const char*, int) = nullptr;
+    void (*routes)(int, const void*, const void*, const void*) = nullptr;
+    void (*report)(std::FILE*) = nullptr;
+};
+inline GpuDebug& gpu_debug() { static GpuDebug hooks; return hooks; }
+inline void gpu_phase(void* stream, const char* name, int layer) {
+    if (auto mark = gpu_debug().layer) mark(stream, name, layer);
+}
+
 inline Progress& progress() {
     static Progress p;
     return p;

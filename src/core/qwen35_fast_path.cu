@@ -10,6 +10,7 @@
 #include "glm_fast_state.hpp"
 #include "strata/core/glm_model.hpp"
 #include "strata/core/knobs.hpp"
+#include "strata/core/progress.hpp"
 #include "strata/kernels/gdn.hpp"
 #include "strata/kernels/glm_fast.hpp"
 #include "strata/kernels/native_ple_postops.hpp"
@@ -2300,6 +2301,7 @@ bool Glm5Model::fast_q4x_layers(int64_t p, std::string& err) {
     if (F->prof_on) F->mark("start");
     for (int il = l0_; il < l1_; ++il) {
         const auto& Ly = F->L[(size_t) il];
+        gpu_phase(s, "Qwen4/decode/mixer", il);
         bool combined = il == l0_;
         if (il == F->ple_il) {   // the last FFN's combine, then the PLE into the streams, then the mixer reads R
             if (!combined)
@@ -2326,6 +2328,7 @@ bool Glm5Model::fast_q4x_layers(int64_t p, std::string& err) {
             q35_dump(s, "hc_mixed", il, F->x, g.n_embd);
             q35_dump(s, "hc_inject", il, F->q4_inj[0], g.hc);
         }
+        gpu_phase(s, "Qwen4/decode/attention", il);
         if (Ly.recr) {
             q4x_trace(s, p, il, "a0_state", Ly.gdn_state, (int64_t) g.ssm_state * g.ssm_v_heads * g.ssm_state);
             q4x_trace(s, p, il, "a1_conv", Ly.gdn_conv, (int64_t) g.ssm_conv_dim() * (g.d_conv - 1));
@@ -2335,6 +2338,7 @@ bool Glm5Model::fast_q4x_layers(int64_t p, std::string& err) {
         }
         abl_out(il, 0, F->mixer, 1, g.n_embd, s);
         q4x_trace(s, p, il, "c_mixer", F->mixer, g.n_embd);
+        gpu_phase(s, "Qwen4/decode/FFN", il);
         if (!q4x_mix(Ly.hc4[1].norm, Ly.hc4[1].down, Ly.hc4[1].up, &Ly.hc4[1].inject, F->mixer, F->q4_inj[0],
                      F->q4_inj[1], F->x, F->xq, err))
             return false;
@@ -2383,11 +2387,19 @@ bool Glm5Model::fast_q4x_layers(int64_t p, std::string& err) {
 
 // ---- images on qwen35 / qwen35moe (Qwen3.8-27B, Ornith): the image rows replace the <|image_pad|> embeddings
 // (set_image_rows) and the attention layers rotate with the cells' M-RoPE positions (set_mrope).  The delta-net
-// layers take no positions.  qwen4exp (Qwen3.8-Flash-Next) is left out: its QSA indexer, PLE and verify graphs read
-// positions their own ways, none of them checked with images; Laguna has no vision tower.
+// layers take no positions.  qwen4exp: Qwen4-35B-A3B (its PLE hash constants in the GGUF) takes them too - the
+// prompt embedding swaps the rows in, the rope and QSA kernels read the M-RoPE table (QSA goes dense while it is
+// set), the PLE n-grams see the <|image_pad|> ids, the drafters' guesses are verified as ever; checked with
+// unsloth's mmproj-BF16 on an RTX 4090 (shapes, colours, positions, text, a follow-up turn), not against a
+// reference's logits.  STRATA_Q4X_IMAGES=0 refuses them.  Qwen3.8-Flash-Next (no vision tower) stays out;
+// Laguna has no vision tower.
 bool Glm5Model::images_ok(std::string& why) const {
     if (g_.v41 || (!g_.qwen35() && !g_.dsv4())) return true;   // (GLM-5.3's and V4.1's paths: their own rules)
-    if (g_.q4x) { why = "images on Qwen3.8-Flash-Next are not supported yet"; return false; }
+    if (g_.q4x) {
+        if (!g_.ple_hash) { why = "images on Qwen3.8-Flash-Next are not supported yet"; return false; }
+        static const bool q4x_img = [] { const char* v = getenv("STRATA_Q4X_IMAGES"); return v == nullptr || std::atoi(v) != 0; }();
+        if (!q4x_img) { why = "images on Qwen4-35B-A3B are off (STRATA_Q4X_IMAGES=0)"; return false; }
+    }
     if (g_.laguna) { why = "this model has no vision tower"; return false; }
     if (g_.dsv4()) { why = "this model has no vision tower"; return false; }
     return true;

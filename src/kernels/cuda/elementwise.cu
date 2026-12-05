@@ -5,6 +5,7 @@
 #include "strata/kernels/f16_bits.hpp"
 
 #include <cuda_runtime.h>
+#include "glm_wait.cuh"
 
 #include <cmath>
 #include <cstdio>
@@ -211,7 +212,11 @@ __global__ void doorbell_ring_kernel(uint32_t* seq) {
 
 __global__ void doorbell_wait_kernel(const volatile uint32_t* flag, const volatile uint32_t* seq) {
     const uint32_t want = *seq;
-    while (*flag != want) __nanosleep(100);
+    // A host staging operation may include slow disk I/O.
+    const auto start = glmf::moe_wait_clock();
+    while (*flag != want) {
+        glmf::moe_wait_poll(start, __func__, __FILE__, __LINE__, 180);
+    }
     __threadfence_system();
 }
 

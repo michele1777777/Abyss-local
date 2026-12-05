@@ -20,6 +20,7 @@
 #endif
 #include <cuda_fp16.h>
 #include <cuda_runtime.h>
+#include "glm_wait.cuh"
 #include "strata/kernels/packed_bytes.hpp"
 
 #define GGML_COMMON_DECL_CUDA
@@ -1897,19 +1898,6 @@ __global__ void __launch_bounds__(HC_THREADS) hc_kernel(const __grid_constant__ 
 // dots every block can finish its own range - two grid barriers (the blocks are co-resident: 32 blocks, checked
 // at launch) instead of one block doing the whole tail.  Same arithmetic as hc_kernel.
 constexpr int HC2_EB = 128;
-__device__ __forceinline__ void grid_barrier(unsigned long long* ctr, unsigned int nb) {
-    __syncthreads();
-    if (threadIdx.x == 0) {
-        __threadfence();
-        const unsigned long long v = atomicAdd(ctr, 1ull);
-        const unsigned long long target = (v / nb + 1) * nb;
-        while (*(volatile unsigned long long*) ctr < target) {
-        }
-        __threadfence();
-    }
-    __syncthreads();
-}
-
 __global__ void __launch_bounds__(HC_THREADS) hc2_kernel(const __grid_constant__ HcArgs a) {
     const int hc = 4;
     const int n_embd = a.n_embd;
@@ -1957,7 +1945,7 @@ __global__ void __launch_bounds__(HC_THREADS) hc2_kernel(const __grid_constant__
     ss = block_sum(ss, sred);
     if (tid < HC_MIX) a.part[(size_t) b * 25 + tid] = spart[tid];
     if (tid == 0) a.part[(size_t) b * 25 + 24] = ss;
-    grid_barrier(ctr, nb);
+    grid_barrier(ctr, nb, __func__, __FILE__, __LINE__);
 
     // ---- phase 2 (every block, redundantly): the gates and the Sinkhorn from the partial sums
     if (tid < 25) {
@@ -2012,7 +2000,7 @@ __global__ void __launch_bounds__(HC_THREADS) hc2_kernel(const __grid_constant__
     ss2 = block_sum(ss2, sred);
     float* part2 = a.part + (size_t) nb * 25;
     if (tid == 0) part2[b] = ss2;
-    grid_barrier(ctr, nb);
+    grid_barrier(ctr, nb, __func__, __FILE__, __LINE__);
     float tot = 0.0f;
     for (int bb = 0; bb < (int) nb; ++bb) tot += __ldcg(&part2[bb]);
     const float inv2 = rsqrtf(tot / (float) n_embd + a.norm_eps);
@@ -2076,17 +2064,19 @@ __global__ void __launch_bounds__(HC_THREADS) hc3_kernel(const __grid_constant__
             s_need = *a.cpu_seq;
             if (s_need != 0u) {
                 volatile unsigned int* seen = (volatile unsigned int*) a.cpu_seq + 2;   // (as moe_cpu_wait's)
-                const long long t0 = clock64();   // bounded like moe_cpu_wait (~60 s)
+                const auto t0 = moe_wait_clock();
                 if (b == 0) {
                     const CpuAnswer* r = (const CpuAnswer*) a.cpu_ans + (s_need % kCpuAnswers);
+                    if (a.trace_routes) r->gpu_waiting = s_need;
                     while (r->seq != s_need) {
-                        if (clock64() - t0 > (1ll << 36)) break;
+                        moe_wait_poll(t0, __func__, __FILE__, __LINE__);
                     }
                     __threadfence_system();
+                    if (a.trace_routes) r->gpu_observed = s_need;
                     *seen = s_need;
                 } else {
                     while (*seen != s_need) {
-                        if (clock64() - t0 > (1ll << 36)) break;
+                        moe_wait_poll(t0, __func__, __FILE__, __LINE__);
                     }
                     __threadfence_system();
                 }
@@ -2153,7 +2143,7 @@ __global__ void __launch_bounds__(HC_THREADS) hc3_kernel(const __grid_constant__
             if (lane == 0) part[(size_t) (HC_MIX + 1 + pr) * nb + b] = g;
         }
     }
-    grid_barrier(ctr, nb);
+    grid_barrier(ctr, nb, __func__, __FILE__, __LINE__);
     // the 25 (+ 10 Gram) totals: warp w reduces rows w, w + 8, ..., one partial per lane
     const int n_rows = a.gram ? HC_MIX + 11 : HC_MIX + 1;
     for (int m = warp; m < n_rows; m += 8) {
@@ -2220,7 +2210,7 @@ __global__ void __launch_bounds__(HC_THREADS) hc3_kernel(const __grid_constant__
         ss2 = block_sum(ss2, sred);
         float* part2 = a.part + (size_t) (HC_MIX + 1) * nb;
         if (tid == 0) part2[b] = ss2;
-        grid_barrier(ctr, nb);
+        grid_barrier(ctr, nb, __func__, __FILE__, __LINE__);
         float v = lane < (int) nb ? __ldcg(&part2[lane]) : 0.0f;
         if (nb > 32u && lane + 32 < (int) nb) v += __ldcg(&part2[lane + 32]);
         tot = warp_sum(v);
@@ -3378,9 +3368,9 @@ __device__ __forceinline__ void route_body(const RouteArgs& a, unsigned int* syn
     const auto col_wait = [&] {
         if constexpr (COLS) {
             if (tid == 0) {
-                const long long t0 = clock64();   // bounded like moe_wait (~60 s)
+                const auto t0 = moe_wait_clock();
                 while (*(volatile unsigned int*) (sync + 1) != (unsigned int) col) {
-                    if (clock64() - t0 > (1ll << 36)) break;
+                    moe_wait_poll(t0, __func__, __FILE__, __LINE__);
                 }
                 __threadfence();
             }
@@ -3568,9 +3558,9 @@ __device__ __forceinline__ void route_body(const RouteArgs& a, unsigned int* syn
                 if (!s_q) atomicAdd(sync + 2, 1u);
                 __threadfence();
                 atomicAdd(sync + 3, 1u);
-                const long long t0 = clock64();
+                const auto t0 = moe_wait_clock();
                 while (*(volatile unsigned int*) (sync + 3) < (unsigned int) ncol) {
-                    if (clock64() - t0 > (1ll << 36)) break;
+                    moe_wait_poll(t0, __func__, __FILE__, __LINE__);
                 }
                 __threadfence();
                 s_qall = *(volatile unsigned int*) (sync + 2) == 0u;
@@ -3970,12 +3960,14 @@ __device__ void moe_wait_apply(const MoeDev& d, int n_embd, unsigned int s_need)
     const int tid = threadIdx.x;
     const MoeResponse* r = (const MoeResponse*) d.resp + (s_need % kCpuAnswers);   // (the host answers seq there)
     if (tid == 0) {
-        // spin on the host's answer (bounded: a dead host must not hang the GPU forever - ~60 s)
-        const long long t0 = clock64();
+        if (d.trace_routes && blockIdx.x == 0) r->gpu_waiting = s_need;
+        // wait for this slot's matching sequence before reading its pointers
+        const auto t0 = moe_wait_clock();
         while (r->seq != s_need) {
-            if (clock64() - t0 > (1ll << 36)) break;
+            moe_wait_poll(t0, __func__, __FILE__, __LINE__);
         }
         __threadfence_system();
+        if (d.trace_routes && blockIdx.x == 0) r->gpu_observed = s_need;
     }
     __syncthreads();
     // the disk-only experts: the host read each into host-mapped memory and answers with that SOURCE; the
@@ -4010,7 +4002,7 @@ __global__ void moe_wait_kernel(MoeDev d, int n_embd) {
 // which: 0 the last route's (cpu_seq[0]), 1 the route before it (cpu_seq[1]: EXPERT DEFERRAL - the host's part of
 // layer l is added one layer late, into layer l + 1's FFN output, so the lane is never waited for)
 __device__ __forceinline__ void cpu_wait_add(const unsigned int* cpu_seq, const void* cpu_ans, int n_embd, float* out,
-                                             int which, int blk, int nblk, const float* xp = nullptr, int k = 0) {
+                                             int which, int blk, int nblk, bool trace_routes, const float* xp, int k) {
     __shared__ unsigned int s_need, s_xm;
     const int tid = threadIdx.x;
     if (tid == 0) s_need = cpu_seq[which];
@@ -4018,21 +4010,22 @@ __device__ __forceinline__ void cpu_wait_add(const unsigned int* cpu_seq, const 
     if (s_need == 0) return;
     const CpuAnswer* r = (const CpuAnswer*) cpu_ans + (s_need % kCpuAnswers);
     if (tid == 0) {
+        if (trace_routes && blk == 0) r->gpu_waiting = s_need;
 #if defined(STRATA_USE_HIP)
         // block 0 alone polls the host-mapped answer and passes its seq on in device memory (cpu_seq[2]), where the
         // other blocks wait: every poll is a PCIe read the CPU's memory serves while the lane reads its experts
         // (hc3's 32 pollers made an R9700 host's CPU lane ~12% slower; not measured on NVIDIA, which keeps 8)
         volatile unsigned int* seen = (volatile unsigned int*) cpu_seq + 2;
-        const long long t0 = clock64();   // bounded like moe_wait (~60 s)
+        const auto t0 = moe_wait_clock();
         if (blk == 0) {
             while (r->seq != s_need) {
-                if (clock64() - t0 > (1ll << 36)) break;
+                moe_wait_poll(t0, __func__, __FILE__, __LINE__);
             }
             __threadfence_system();
             *seen = s_need;
         } else {
             while (*seen != s_need) {
-                if (clock64() - t0 > (1ll << 36)) break;
+                moe_wait_poll(t0, __func__, __FILE__, __LINE__);
             }
             __threadfence_system();
         }
@@ -4042,15 +4035,16 @@ __device__ __forceinline__ void cpu_wait_add(const unsigned int* cpu_seq, const 
 #else
         // seq and xmask in one 16-byte read (the host writes xmask, then its release fence, then seq: a read that
         // sees the new seq sees the new xmask) - a PCIe round trip less than reading xmask after
-        const long long t0 = clock64();   // bounded like moe_wait (~60 s)
+        const auto t0 = moe_wait_clock();
         uint4 h = __ldcv((const uint4*) r);
         while (h.x != s_need) {
-            if (clock64() - t0 > (1ll << 36)) break;
+            moe_wait_poll(t0, __func__, __FILE__, __LINE__);
             h = __ldcv((const uint4*) r);
         }
         __threadfence_system();
         s_xm = h.y;
 #endif
+        if (trace_routes && blk == 0) r->gpu_observed = s_need;
     }
     __syncthreads();
     if (xp != nullptr && k > 0) {
@@ -4123,7 +4117,7 @@ __device__ __forceinline__ void cpu_wait_add(const unsigned int* cpu_seq, const 
 
 __global__ void moe_cpu_wait_kernel(MoeDev d, int n_embd, float* out, int which, int k) {
     STRATA_PDL_ENTRY();   // (pdl.hpp: before any global access)
-    cpu_wait_add(d.cpu_seq, d.cpu_ans, n_embd, out, which, blockIdx.x, gridDim.x, which == 0 ? d.xpart : nullptr, k);
+    cpu_wait_add(d.cpu_seq, d.cpu_ans, n_embd, out, which, blockIdx.x, gridDim.x, d.trace_routes, which == 0 ? d.xpart : nullptr, k);
 }
 
 // a verify window's columns in one launch (blockIdx.y the column): each column's answer is waited for and added as
@@ -4132,7 +4126,7 @@ __global__ void moe_cpu_wait_cols_kernel(CpuWaitCols c, const void* cpu_ans, int
     STRATA_PDL_ENTRY();   // (pdl.hpp: before any global access)
     const int t = blockIdx.y;
     if (c.seq[t] == nullptr) return;
-    cpu_wait_add(c.seq[t], cpu_ans, n_embd, c.out[t], 0, blockIdx.x, gridDim.x, c.xpart[t], c.k);
+    cpu_wait_add(c.seq[t], cpu_ans, n_embd, c.out[t], 0, blockIdx.x, gridDim.x, c.trace_routes, c.xpart[t], c.k);
 }
 
 // EXPERT DEFERRAL, the half-layer form: the CPU lane's part of layer l's MoE, waited for after layer l + 1's
@@ -4148,11 +4142,13 @@ __global__ void hc_defer_add_kernel(MoeDev d, const float* __restrict__ post, in
     if (s_need == 0) return;
     const CpuAnswer* r = (const CpuAnswer*) d.cpu_ans + (s_need % kCpuAnswers);
     if (tid == 0) {
-        const long long t0 = clock64();
+        if (d.trace_routes && blockIdx.x == 0) r->gpu_waiting = s_need;
+        const auto t0 = moe_wait_clock();
         while (r->seq != s_need) {
-            if (clock64() - t0 > (1ll << 36)) break;
+            moe_wait_poll(t0, __func__, __FILE__, __LINE__);
         }
         __threadfence_system();
+        if (d.trace_routes && blockIdx.x == 0) r->gpu_observed = s_need;
     }
     __syncthreads();
     const float p0 = post[0], p1 = post[1], p2 = post[2], p3 = post[3];
@@ -4204,7 +4200,7 @@ __global__ void __launch_bounds__(256) moe_fetch_kernel(MoeDev d, int k, size_t 
 // ready[i] (part * n_chunks + chunk, fast_read_part's layout) once its chunk is in the landing slot.  Block b copies
 // the chunks whose bit is b modulo the grid, each as soon as it is set - the PCIe pull (~6 GB/s) runs behind the
 // SSD (~3.4) instead of after it, so only the last chunk's copy stays exposed.  Entries outside stream_mask are
-// whole blobs, as above.  A bit that never comes (a dead host) gives up after ~60 s like moe_wait.
+// whole blobs, as above.  A missing ready bit fails the wait before copying its chunk.
 // gu / uu / dn: the gate, up and down parts' bytes (uu == gu but in a mixed gate/up layer)
 __device__ void moe_fetch_stream_body(const MoeDev& d, int k, size_t n16, unsigned long long gu, unsigned long long dn,
                                       int rch, unsigned int s_need, unsigned long long uu) {
@@ -4230,9 +4226,9 @@ __device__ void moe_fetch_stream_body(const MoeDev& d, int k, size_t n16, unsign
             if (c1 <= c0) continue;
             const unsigned long long base = (part == 0 ? 0ull : part == 1 ? gu : gu + uu) + c0;
             if (threadIdx.x == 0) {
-                const long long t0 = clock64();
+                const auto t0 = moe_wait_clock();
                 while (((r->ready[i] >> bit) & 1u) == 0u) {
-                    if (clock64() - t0 > (1ll << 36)) break;
+                    moe_wait_poll(t0, __func__, __FILE__, __LINE__);
                 }
                 __threadfence_system();
             }
@@ -4279,9 +4275,9 @@ __global__ void __launch_bounds__(256) moe_wait_fetch_kernel(MoeDev d, int n_emb
             }
         } else {
             if (threadIdx.x == 0) {
-                const long long t0 = clock64();   // bounded like moe_wait (~60 s)
+                const auto t0 = moe_wait_clock();
                 while (*done != need) {
-                    if (clock64() - t0 > (1ll << 36)) break;
+                    moe_wait_poll(t0, __func__, __FILE__, __LINE__);
                 }
                 __threadfence();
             }
@@ -4317,9 +4313,9 @@ __global__ void __launch_bounds__(256) moe_wait_fetch_cols_kernel(const MoeDev* 
             }
         } else {
             if (threadIdx.x == 0) {
-                const long long t0 = clock64();   // bounded like moe_wait (~60 s)
+                const auto t0 = moe_wait_clock();
                 while (*done != need) {
-                    if (clock64() - t0 > (1ll << 36)) break;
+                    moe_wait_poll(t0, __func__, __FILE__, __LINE__);
                 }
                 __threadfence();
             }
@@ -5631,6 +5627,7 @@ void hc(const HcArgs& a, cudaStream_t s) {
         MoeDev d;
         d.cpu_seq = (unsigned int*) a.cpu_seq;
         d.cpu_ans = a.cpu_ans;
+        d.trace_routes = a.trace_routes;
         moe_cpu_wait(d, a.n_embd, (float*) a.block_out, s);
         HcArgs b = a;
         b.cpu_seq = nullptr;

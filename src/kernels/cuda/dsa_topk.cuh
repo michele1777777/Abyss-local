@@ -14,6 +14,7 @@
 #pragma once
 
 #include <cuda_runtime.h>
+#include "glm_wait.cuh"
 
 namespace strata::kernels::dsa {
 
@@ -210,7 +211,10 @@ __device__ __forceinline__ void mb_grid_sync(unsigned* bar, unsigned target) {
     if (threadIdx.x == 0) {
         __threadfence();
         atomicAdd(bar, 1u);
-        while (*(volatile unsigned*) bar < target) __nanosleep(32);
+        const auto start = glmf::moe_wait_clock();
+        while (*(volatile unsigned*) bar < target) {
+            glmf::moe_wait_poll(start, __func__, __FILE__, __LINE__);
+        }
         __threadfence();
     }
     __syncthreads();

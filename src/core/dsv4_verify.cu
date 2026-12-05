@@ -1,3 +1,4 @@
+#include "strata/core/progress.hpp"
 // src/core/dsv4_verify.cu - deepseek4's verify window: T (1..kVerifyMax) tokens through the fast path at once, for
 // speculative decoding (the engine's n-gram drafts, src/program/generate.cpp).
 //
@@ -1101,6 +1102,7 @@ bool Glm5Model::verify_moe(int il, int tb, int T, const std::vector<int32_t>& to
         }();
         if ((wait_cols < 0 ? g.q4x || g.ink : wait_cols != 0) && T > 1 && T <= 8 && V->md[(size_t) tb].cpu_seq != nullptr) {
             gf::CpuWaitCols c;
+            c.trace_routes = V->md[(size_t) tb].trace_routes;
             c.n = T;
             c.k = k;
             for (int t = 0; t < T; ++t) {
@@ -1339,6 +1341,7 @@ bool Glm5Model::verify_part(const std::vector<int32_t>& toks, int64_t p0, std::s
         Ro[(size_t) t] = Rc[(size_t) t] + HCE;
     }
     const auto hc_read = [&](int il, int t, const float* block_out, bool attn, cudaStream_t hs) {
+        gpu_phase(hs, attn ? "verify/attention" : "verify/FFN", il);
         const auto& Ly = F->L[(size_t) il];
         gf::HcArgs h;
         h.block_out = block_out;
@@ -1365,6 +1368,7 @@ bool Glm5Model::verify_part(const std::vector<int32_t>& toks, int64_t p0, std::s
         if (cpu) {
             h.cpu_seq = V->md[(size_t) t].cpu_seq;
             h.cpu_ans = V->md[(size_t) t].cpu_ans;
+            h.trace_routes = V->md[(size_t) t].trace_routes;
             V->hc_cpu[t] = false;
         }
         gf::hc(h, hs);
@@ -1550,6 +1554,7 @@ bool Glm5Model::verify_part_v41(const std::vector<int32_t>& toks, int64_t p0, st
         Ro[(size_t) t] = Rc[(size_t) t] + HCE;
     }
     const auto hc_read = [&](int il, int t, const float* block_out, bool attn, cudaStream_t hs) {
+        gpu_phase(hs, attn ? "verify/attention" : "verify/FFN", il);
         const auto& Ly = F->L[(size_t) il];
         float* pp = V->v41_pre + (size_t) t * 8;   // [0, 4) the attention side's pre, [4, 8) the FFN side's
         gf::HcArgs h;
@@ -1577,6 +1582,7 @@ bool Glm5Model::verify_part_v41(const std::vector<int32_t>& toks, int64_t p0, st
         if (attn && block_out != nullptr && V->hc_cpu[t]) {   // the column's last MoE answer, added here
             h.cpu_seq = V->md[(size_t) t].cpu_seq;
             h.cpu_ans = V->md[(size_t) t].cpu_ans;
+            h.trace_routes = V->md[(size_t) t].trace_routes;
             V->hc_cpu[t] = false;
         }
         gf::hc(h, hs);
@@ -2363,6 +2369,7 @@ bool Glm5Model::verify_part_q4x(const std::vector<int32_t>& toks, int64_t p0, st
     int la = 0;   // (the QSA layers so far)
     for (int il = l0_; il < l1_; ++il) {
         const auto& Ly = F->L[(size_t) il];
+        gpu_phase(s, "Qwen/verify", il);
         const float* prev_out = il == l0_ ? nullptr : V->ffn;
         if (V->q4_ple_on && il == F->ple_il) {
             if (prev_out != nullptr)
@@ -2538,6 +2545,8 @@ bool Glm5Model::verify_part_q4x(const std::vector<int32_t>& toks, int64_t p0, st
         // host decides per window stays outside (the request count, the paced background copies) and what the routes
         // take by value (the CPU lane's split, the helper, the tail skip) is the graph's key: another key re-captures
         const uint64_t sig = [&] {
+            // Both graph variants capture projection addresses, ranks and strengths by value.
+            if (!q4g_moe) return F->abl_revision;
             uint64_t h = F->cpu_plan * 0x9E3779B97F4A7C15ull;
             const auto mix = [&h](uint64_t v) { h = (h ^ v) * 0x100000001B3ull; };
             mix((uint64_t) (uintptr_t) (F->expert_helper && F->expert_helper->active && !F->expert_helper->failed
@@ -2546,6 +2555,7 @@ bool Glm5Model::verify_part_q4x(const std::vector<int32_t>& toks, int64_t p0, st
             uint32_t w = 0;
             std::memcpy(&w, &F->tail_skip_w, sizeof w);
             mix(w);
+            mix(F->abl_revision);
             mix(F->tail_skip_disk ? 1u : 0u);
             return h;
         }();
@@ -2561,7 +2571,7 @@ bool Glm5Model::verify_part_q4x(const std::vector<int32_t>& toks, int64_t p0, st
                 V->q4g_sig.assign(V->q4g.size(), 0);
             }
             cudaGraphExec_t& ex = V->q4g[gk];
-            if (ex != nullptr && q4g_moe && V->q4g_sig[gk] != sig) {   // (a new key: captured again now)
+            if (ex != nullptr && V->q4g_sig[gk] != sig) {   // (a new key: captured again now)
                 cudaGraphExecDestroy(ex);
                 ex = nullptr;
                 ++V->q4g_recap;
@@ -2990,6 +3000,7 @@ bool Glm5Model::verify_part_glm(const std::vector<int32_t>& toks, int64_t p0, st
         }
     }
     const auto hc_read = [&](int il, int t, const float* block_out, bool attn, cudaStream_t hs) {
+        gpu_phase(hs, attn ? "verify/attention" : "verify/FFN", il);
         const auto& Ly = F->L[(size_t) il];
         gf::HcArgs h;
         h.block_out = block_out;
@@ -3016,6 +3027,7 @@ bool Glm5Model::verify_part_glm(const std::vector<int32_t>& toks, int64_t p0, st
         if (attn && block_out != nullptr && V->hc_cpu[t]) {   // the column's last MoE answer, added here
             h.cpu_seq = V->md[(size_t) t].cpu_seq;
             h.cpu_ans = V->md[(size_t) t].cpu_ans;
+            h.trace_routes = V->md[(size_t) t].trace_routes;
             V->hc_cpu[t] = false;
         }
         gf::hc(h, hs);

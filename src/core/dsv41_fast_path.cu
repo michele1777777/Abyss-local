@@ -13,6 +13,7 @@
 #include "glm_fast_state.hpp"
 #include "strata/core/glm_model.hpp"
 #include "strata/core/knobs.hpp"
+#include "strata/core/progress.hpp"
 #include "strata/kernels/dsv41_fast.hpp"
 #include "strata/kernels/dsv4_fast.hpp"
 #include "strata/kernels/glm_fast.hpp"
@@ -1313,6 +1314,7 @@ bool Glm5Model::fast_dsv41_attn(int il, int64_t p64, std::string& err) {
     if (Ly.idx_src)
         j[nj++] = {Ly.idx_proj_f, nullptr, F->x, F->iw, nullptr, 1.0f / std::sqrt((float) (g.idx_key * g.idx_heads)),
                    gf::kTypeF32, g.n_embd, g.idx_heads};
+    gpu_phase(s, "dsv41/attention/input-projections", il);
     if (!gf::mv(j, nj, s)) { err = "deepseek41: attention projections"; return false; }
     if (F->prof_on) F->mark("ds_proj_mv");
 
@@ -1362,6 +1364,7 @@ bool Glm5Model::fast_dsv41_attn(int il, int64_t p64, std::string& err) {
     if (Ly.idx_src)
         j2[nj2++] = {Ly.idx_q_b_q.q, F->qr_q, F->qr, F->iq, nullptr, 1.0f, Ly.idx_q_b_q.type, g.q_lora,
                      g.idx_heads * g.idx_key};
+    gpu_phase(s, "dsv41/attention/query-expansion", il);
     if (!gf::mv(j2, nj2, s)) { err = "deepseek41: q_b"; return false; }
     d41::q_rope(F->q, g.n_head, D, g.n_rot, rope, Ly.idx_src ? F->iq : nullptr, g.idx_heads, g.idx_key, crope, p, s);
     if (F->prof_on) F->mark("ds_q");
@@ -1405,10 +1408,12 @@ bool Glm5Model::fast_dsv41_attn(int il, int64_t p64, std::string& err) {
         jo[gi] = {(const uint8_t*) Ly.out_a.q + (size_t) gi * g.o_lora * wrow,
                   (const uint8_t*) F->ds_oq + (size_t) gi * (gin / 32) * 36, F->ds_o + (size_t) gi * gin,
                   F->ds_oa + (size_t) gi * g.o_lora, nullptr, 1.0f, Ly.out_a.type, gin, g.o_lora};
+    gpu_phase(s, "dsv41/attention/output-a", il);
     if (!gf::mv(jo, g.o_groups, s)) { err = "deepseek41: wo_a"; return false; }
     gf::quantize_q8_1(F->ds_oa, F->ds_oaq, g.o_groups * g.o_lora, s);
     gf::MvJob ob = {Ly.out_b.q, F->ds_oaq, F->ds_oa, F->mixer, nullptr, 1.0f, Ly.out_b.type, g.o_groups * g.o_lora,
                     g.n_embd};
+    gpu_phase(s, "dsv41/attention/output-b", il);
     if (!gf::mv(&ob, 1, s)) { err = "deepseek41: wo_b"; return false; }
     abl_apply(il, 0, F->mixer, 1, g.n_embd, s);
     if (F->prof_on) F->mark("ds_out_mv");
