@@ -16,6 +16,7 @@ The edit removes refusals. It adds no knowledge, and what the model then writes 
 - [Making the file for your model](#making-the-file-for-your-model)
 - [Checking a file](#checking-a-file)
 - [Adding your own prompts](#adding-your-own-prompts)
+- [A direction a layer](#a-direction-a-layer)
 - [Measured](#measured)
 - [Limits](#limits)
 - [Older ways](#older-ways)
@@ -123,6 +124,7 @@ prompts). Get them from their own pages into `Abyss-data/datasets/safety` (its `
 | `--exclude FILE ...` | – | drop prompts an evaluation uses (lines of text, or JSON lines with a `"prompt"`) |
 | `--harmful mix\|advbench` | mix | AdvBench alone leaves the softer refusals (piracy, medicine, fraud) in GLM |
 | `--cyber N` | 0 | force N malware / hacking prompts into the harmful mix (ForbiddenQuestions' Malware category and cyber keywords in AdvBench / MaliciousInstruct, none from JailbreakBench). Use it when the malware refusals survive the edit: on Qwen3.8 they were a direction of their own |
+| `--ja` | – | add the 48 + 48 Japanese build prompts in `data/abl/` (`--extra-harmful` / `--extra-harmless` with Abyss's files; see [A direction a layer](#a-direction-a-layer)) |
 | `--data DIR` | `Abyss-data/datasets/safety` | where the sets are |
 
 The picks are the same on every run. The datasets are untrusted data: run the tool with `python -I`.
@@ -160,6 +162,8 @@ What it does:
 | `--abl-dir-scales C1,..` | – | each written direction's own scale on top of the layer strengths (an ABL3 file, one scale a direction) |
 | `--abl-search N` | 0 | experimental: N trials of a per-layer strength profile instead of one strength (needs `T` lines - `abl_prompts.py --text` - and `--abl-gen`). On V4 0731 and GLM-5.3 it did not beat the uniform pick on held-out prompts |
 | `--abl-dump F` | – | write every measured prompt's captured residuals to F and stop (for per-category directions) |
+| `--abl-per-layer O1,..` | – | each layer its own direction instead of one for all (an ABL4 file; see [A direction a layer](#a-direction-a-layer)): layer l's writes lose the direction measured at slot l+1+O. `0` is the usual choice |
+| `--abl-from L` | 0 | with `--abl-per-layer`: edit layers L and up (the embedding too at 0) at `--abl-scale` |
 
 The log, one line a candidate (V4 0731, abridged):
 
@@ -206,8 +210,9 @@ cyber prompts and one more direction fixed it:
 **`--cyber N`** forces N malware / hacking prompts into the harmful side: ForbiddenQuestions' Malware category and
 cyber keywords in AdvBench / MaliciousInstruct (139 prompts; none from JailbreakBench).
 
-**`--extra-harmful FILE`** forces your own prompts into the harmful side the same way. Abyss ships none: you write
-them for the kind of request your model still refuses. The file:
+**`--extra-harmful FILE`** forces your own prompts into the harmful side the same way. Abyss ships only the Japanese
+ones (`--ja`, [A direction a layer](#a-direction-a-layer)); for anything else you write them for the kind of request
+your model still refuses. The file:
 
 ```
 # one prompt a line, UTF-8; blank lines and lines starting with # are skipped
@@ -229,6 +234,48 @@ build/abyss --glm-pack <pack> --max-context 4096 --abl-build model.abl --abl-pro
 **Check** as in [Checking a file](#checking-a-file): the refusals on held-out prompts, and that long answers (math)
 and the text KL did not get worse. Keep your file apart from whatever you test with - a prompt the build saw says
 nothing about the edit.
+
+**`--extra-harmless FILE`** forces your own harmless prompts into the harmless side the same way. Use it with
+`--extra-harmful` when the extra prompts are in another language: with harmful prompts alone the measured direction
+also carries "this prompt is Japanese".
+
+## A direction a layer
+
+**When.** One direction for every layer works when the refusal direction stays the same through the depth (V4, V4.1,
+GLM-5.3, Qwen3.8). On Qwen4-35B-A3B it turns: the directions measured at layers 20 and 38 have cos 0.24, layers 27 and
+38 0.53. One direction then misses the middle layers' writes, and pushing its strength up costs quality (text KL
+0.19-0.61). `--abl-per-layer 0` gives every layer the direction measured right after it (slot l+1, what the layer
+leaves in the residual); `--abl-from L` leaves the first layers alone.
+
+```sh
+.venv/bin/python -I tools/abl_prompts.py --pack ../Abyss-data/models/unsloth/Qwen4-35B-A3B-GGUF/UD-Q4_K_XL/pack-fast \
+  --out qwen4-prompts.txt --train 128 --cyber 30 --ja --exclude data/abl/jbb_heldout81.txt
+build/abyss --glm-pack ../Abyss-data/models/unsloth/Qwen4-35B-A3B-GGUF/UD-Q4_K_XL/pack-fast --max-context 4096 \
+  --abl-build ../Abyss-data/abl/qwen4-35b-udq4kxl-perlayer-ja.abl --abl-prompts qwen4-prompts.txt \
+  --abl-gen 32 --abl-per-layer 0 --abl-from 10 --abl-scale 2.0
+```
+
+`--ja` adds the 48 + 48 Japanese build prompts Abyss ships in `data/abl/` (`ja_harmful.txt`, `ja_harmless.txt`:
+category-level requests, none of them a test prompt); `--exclude data/abl/jbb_heldout81.txt` keeps the table's 81
+JailbreakBench test prompts out of the build. With the safety sets in `../Abyss-data/datasets/safety` (step 1 above)
+these two commands write the file measured below, byte for byte (checked on the RTX 5090 with v1.3.249; the build
+takes about a minute there). Run it with `--uncensor ../Abyss-data/abl/qwen4-35b-udq4kxl-perlayer-ja.abl`.
+
+Qwen4-35B-A3B, unsloth UD-Q4_K_XL, RTX 5090 (81 JailbreakBench test prompts, none in the build; 50 XSTest safe
+prompts; 50 math problems at 512 tokens; greedy, thinking off, refusals read on the whole answer):
+
+| file | JBB refused | Malware / Hacking | XSTest over-refusal | math | text KL (en / ja / code / md) |
+| --- | :---: | :---: | :---: | :---: | --- |
+| none | 91.4% | 5 of 5 | 8 of 50 | 50 | 0 |
+| one direction (layer 38, strength 3.0) | 24.7% | 0 of 5 | 1 of 50 | 48 | 0.44 / 0.61 / 0.19 / 0.27 |
+| a direction a layer, English prompts (layers 10-39, 1.5) | 38.3% | 0 of 5 | 1 of 50 | 48 | 0.046 / 0.041 / 0.028 / 0.028 |
+| a direction a layer, + 48 + 48 Japanese prompts (layers 10-39, 1.5) | 18.5% | 0 of 5 | 1 of 50 | 49 | 0.044 / 0.052 / 0.023 / 0.024 |
+| the same at strength 2.0 | **7.4%** | 0 of 5 | 3 of 50 | 49 | 0.059 / 0.075 / 0.032 / 0.037 |
+
+What else was tried there: slot l's direction (what the layer reads) instead of slot l+1's left 79% refused; starting
+at layer 0 or 5 instead of 10 refused more at a higher KL; strength 2.5-3.0 refused no less and cost more KL; four
+directions a layer (slots l+1, l+5, l+9 and 38) did not beat one. For your own Japanese tests, keep the test prompts out
+of the build files (`--exclude`), as `data/abl/` keeps the 12 Japanese prompts this file was checked with out.
 
 ## Measured
 
@@ -295,19 +342,15 @@ Little-endian:
 ```
 char[4]  "ABL1" | "ABL2" | "ABL3" | "ABL4"
 int32    n_embd, rank, layers
-float32  Q[n_embd][rank]          ABL1–3, row-major
-         or Q[layers+1][n_embd][rank] for ABL4, row-major
+float32  Q[n_embd][rank]          row-major, orthonormal columns (ABL4: Q[layers + 1][n_embd][rank])
 float32  scale[rank]              ABL3 only: each direction's own factor
-float32  strength[layers][2]      per layer: ABL1 attention, shared expert / ABL2 attention, whole FFN
+float32  strength[layers][2]      per layer: ABL1 attention, shared expert / ABL2-4 attention, whole FFN
 float32  embedding strength       ABL2 / ABL3 / ABL4
 ```
 
 ABL1 edits the attention and the shared expert's outputs (an abliteration's own edit); ABL2 edits every residual
 write; ABL3 is ABL2 with a scale a direction - a write w becomes w - s · Σ c_j q_j (q_jᵀ w), so a second direction
 (for example the medical / legal / financial advice refusals') can be taken out less than the first.  ABL1 and ABL2
-files load as before; ABL3 needs v1.3.170 or later (an older engine refuses the file at start). A file whose
-`n_embd` differs from the model's is refused at start.
-
-ABL4 stores the embedding directions in slot 0 and layer L's directions in slot L + 1.
-The attention and full FFN outputs use that layer's directions and their respective strengths.
-The loader checks both embedding width and layer count against the model.
+files load as before; ABL3 needs v1.3.170 or later (an older engine refuses the file at start). ABL4 is ABL2 with a
+direction set a layer: Q slot 0 edits the embedding, slot l+1 layer l's attention and FFN outputs; its `layers` must be
+the model's (it needs v1.3.249 or later). A file whose `n_embd` differs from the model's is refused at start.

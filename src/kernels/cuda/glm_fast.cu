@@ -3122,6 +3122,9 @@ struct RouteArgs {
                                 // only); a VRAM one gets the larger of the two.  LOSSY (0: off)
     int prof;                   // STRATA_GLM_ROUTE_PROF: per-phase cycle sums (diagnostics)
     int win_more;               // MoeRequest::win_more (a batched verify window's column: more routes of the layer follow)
+    int plan_early;             // STRATA_GLM_ROUTE_PLAN_EARLY: the plan's column-local part (the k probabilities, their sum
+                                // and 1 / sum) right after the top-k, by one lane - before a COLS launch's turn - and the
+                                // spares read only when an entry wants one (the same decisions and weights)
     int topk_par;               // 1: the top-k by ranks over the block (block_topk512, the same ids); STRATA_GLM_TOPK_PAR=0: warp 0's
 };
 // the request's xq (x's q8_1 as the device computed it: 36-byte blocks, copied as words) and its flag; the system
@@ -3470,6 +3473,31 @@ __device__ __forceinline__ void route_body(const RouteArgs& a, unsigned int* syn
     if (tid == 0)
         for (int i = 0; i < a.k; ++i)
             if (s_ids[i] < 0 || s_ids[i] >= E) atomicMax(&bad, 1);
+    // PLAN EARLY: the route's weights read only its own scores and picks - computed here, outside a COLS launch's turn
+    // (the plan below takes them from shared memory).  The sum in route order in double by lane 0, as every lane of
+    // the plan's warp did it: the same bits
+    __shared__ float s_pk[kMaxK], s_inv;
+    __shared__ double s_sumd;
+    if (a.plan_early && (tid >> 5) == 1) {   // (warp 1: beside warp 0's table reads below)
+        const int i = lane;
+        const bool on = i < a.k;
+        const int id = on ? s_ids[i] : -1;
+        float p = on && id >= 0 && id < E ? s_p[id] : 0.0f;   // (an invalid pick: the route is bad, no plan)
+        if (a.gating == 2) {   // softmax over the k chosen logits
+            float mx = on ? p : -INFINITY;
+#pragma unroll
+            for (int o = 16; o > 0; o >>= 1) mx = fmaxf(mx, __shfl_xor_sync(0xffffffffu, mx, o));
+            p = on ? expf(p - mx) : 0.0f;
+        }
+        if (on) s_pk[i] = p;
+        __syncwarp();
+        if (lane == 0) {
+            double sum = 0.0;
+            for (int j = 0; j < a.k; ++j) sum += (double) s_pk[j];
+            s_sumd = sum;
+            s_inv = (float) (a.norm_w ? 1.0 / fmax(sum, 6.103515625e-5) : 1.0);
+        }
+    }
     ROUTE_PROF(3)
     // the next layer's predicted top-k (same selection rule, its own bias)
     __shared__ int s_pred[kMaxK];
@@ -3546,9 +3574,13 @@ __device__ __forceinline__ void route_body(const RouteArgs& a, unsigned int* syn
     if constexpr (COLS) {
         if (quiet) {
             __shared__ int s_q, s_qall;
+            // (PLAN EARLY: the earlier route's error from its device copy alone when there is one, as the turns read
+            // it - the host-mapped flag is a PCIe round trip; both are set by the same route and cleared together)
             if (tid == 0) s_q = bad == 0 && a.cpu_plan == 0ull && a.d.helper_owned == nullptr && a.pred_logits == nullptr &&
-                                (a.d.route_error_d == nullptr || ld_l2(a.d.route_error_d) == 0) &&
-                                (a.d.route_error == nullptr || *(volatile int*) a.d.route_error == 0) ? 1 : 0;
+                                (a.plan_early && a.d.route_error_d != nullptr
+                                     ? ld_l2(a.d.route_error_d) == 0
+                                     : (a.d.route_error_d == nullptr || ld_l2(a.d.route_error_d) == 0) &&
+                                           (a.d.route_error == nullptr || *(volatile int*) a.d.route_error == 0)) ? 1 : 0;
             __syncthreads();
             if (tid < a.k && (s_ids[tid] < 0 || s_ids[tid] >= E || ld_l2(&a.d.tab[(size_t) a.layer * E + s_ids[tid]]) == 0ull))
                 s_q = 0;
@@ -3604,7 +3636,7 @@ __device__ __forceinline__ void route_body(const RouteArgs& a, unsigned int* syn
         }
         s_cnt[tid] = c;
     }
-    if (tid == 32) s_seq0 = q_all ? s_qbase + (unsigned int) col : RL(*a.d.seq);
+    if (tid == (a.plan_early ? 64 : 32)) s_seq0 = q_all ? s_qbase + (unsigned int) col : RL(*a.d.seq);
     if (tid == 0 && prev_err != 0) atomicMax(&bad, 1);
     __syncthreads();
     ROUTE_PROF(5)
@@ -3651,20 +3683,27 @@ __device__ __forceinline__ void route_body(const RouteArgs& a, unsigned int* syn
     if (tid < 32) {
         const int i = lane;
         const bool on = i < a.k;
-        float p = on ? s_p[s_ids[i]] : 0.0f;
+        float p = 0.0f, inv = 1.0f;
+        double sum = 0.0;
+        if (a.plan_early) {   // (computed after the top-k)
+            p = on ? s_pk[i] : 0.0f;
+            sum = s_sumd;
+            inv = s_inv;
+        } else {
+        p = on ? s_p[s_ids[i]] : 0.0f;
         if (a.gating == 2) {   // softmax over the k chosen logits
             float mx = on ? p : -INFINITY;
 #pragma unroll
             for (int o = 16; o > 0; o >>= 1) mx = fmaxf(mx, __shfl_xor_sync(0xffffffffu, mx, o));
             p = on ? expf(p - mx) : 0.0f;
         }
-        double sum = 0.0;
 #pragma unroll
         for (int j = 0; j < kMaxK; ++j) {
             const float pj = __shfl_sync(0xffffffffu, p, j);
             if (j < a.k) sum += (double) pj;
         }
-        const float inv = (float) (a.norm_w ? 1.0 / fmax(sum, 6.103515625e-5) : 1.0);
+        inv = (float) (a.norm_w ? 1.0 / fmax(sum, 6.103515625e-5) : 1.0);
+        }
         // the entries a miss leaves out: rank >= skip_from, or a share of the route's probability below skip_w
         const bool direct_i = on && a.d.ram_direct != 0 && s_tab[i] == 0ull && s_rtab[i] != 0ull;   // (read in place)
         const bool cut_i = on && !direct_i && (!a.skip_disk || s_rtab[i] == 0ull) &&
@@ -3710,7 +3749,8 @@ __device__ __forceinline__ void route_body(const RouteArgs& a, unsigned int* syn
             }
             host_i = cand && (rank < to_cpu || (helper_i && !hp_i));
         }
-        const float w = (float) ((double) p * inv * a.w_scale);
+        // (PLAN EARLY, w_scale 1: p * inv is exact in double, so its rounding to float is the float product's)
+        const float w = a.plan_early && a.w_scale == 1.0f ? __fmul_rn(p, inv) : (float) ((double) p * inv * a.w_scale);
         const size_t key = on ? (size_t) a.layer * E + s_ids[i] : 0;
         unsigned long long ptr = tab_i, src = 0ull, pp = 0ull, cs = 0ull;
         bool b_skip = false, b_cpu = false, needs = false;
@@ -3741,10 +3781,20 @@ __device__ __forceinline__ void route_body(const RouteArgs& a, unsigned int* syn
         const unsigned int rc = needs && a.d.dcnt != nullptr ? RL(a.d.dcnt[key]) : 0u;
         // promote_min < 0 (STRATA_GLM_DISK_LANE): a miss never claims a spare - the host computes it from its RAM landing
         const bool want = needs && a.promote_min >= 0 && (a.promote_min <= 1 || rc >= (unsigned int) a.promote_min);
-        unsigned long long sp[kSpares];
+        unsigned long long sp[kSpares] = {};
+        unsigned int wm;
+        if (a.plan_early) {   // (the spares read only when an entry wants one: all reads before the claims)
+            wm = (unsigned int) __ballot_sync(0xffffffffu, want);
+            if (wm != 0u) {
+#pragma unroll
+                for (int j = 0; j < kSpares; ++j) sp[j] = RL(spares[j]);
+                __syncwarp();
+            }
+        } else {
 #pragma unroll
         for (int j = 0; j < kSpares; ++j) sp[j] = RL(spares[j]);
-        const unsigned int wm = (unsigned int) __ballot_sync(0xffffffffu, want);   // (all spare reads before the claims)
+        wm = (unsigned int) __ballot_sync(0xffffffffu, want);   // (all spare reads before the claims)
+        }
         bool b_promo = false;
         if (want) {
             const int r = __popc(wm & ((1u << i) - 1u));
@@ -3897,7 +3947,26 @@ __device__ __forceinline__ void route_body(const RouteArgs& a, unsigned int* syn
 }
 #undef RL
 
+// PLAN EARLY: the lines the route reads after its scores - the layer's two table rows, its bias and the request counter
+// - into L2 before the PDL wait (a hint: no value changes; the tables are read again where they were)
+__device__ __forceinline__ void route_prefetch_l2(const RouteArgs& a) {
+#if defined(__CUDA_ARCH__) && !defined(STRATA_USE_HIP)
+    if (!a.plan_early || a.n_expert > 512 || a.d.tab == nullptr || a.d.seq == nullptr) return;
+    const int tid = threadIdx.x;
+    const int nl = (a.n_expert * 8 + 127) / 128 + 1, nb = a.bias ? (a.n_expert * 4 + 127) / 128 + 1 : 0;
+    const char* p = nullptr;
+    if (tid < nl) p = (const char*) (a.d.tab + (size_t) a.layer * a.n_expert) + (size_t) tid * 128;
+    else if (tid < 2 * nl) p = (const char*) (a.d.tab + a.d.n_keys + (size_t) a.layer * a.n_expert) + (size_t) (tid - nl) * 128;
+    else if (tid < 2 * nl + nb) p = (const char*) a.bias + (size_t) (tid - 2 * nl) * 128;
+    else if (tid == 2 * nl + nb) p = (const char*) a.d.seq;
+    if (p != nullptr) asm volatile("prefetch.global.L2 [%0];" ::"l"(p));
+#else
+    (void) a;
+#endif
+}
+
 __global__ void __launch_bounds__(ROUTE_THREADS) moe_route_kernel(const __grid_constant__ RouteArgs a) {
+    if (blockIdx.x == 0) route_prefetch_l2(a);
     STRATA_PDL_ENTRY();   // (pdl.hpp: before any global access)
     route_body<false>(a, nullptr, 0, 1);
 }
@@ -3923,6 +3992,7 @@ struct RouteColsArgs {
     int quiet;                        // the QUIET meeting (route_body) may skip the turns
 };
 __global__ void __launch_bounds__(ROUTE_THREADS) moe_route_cols_kernel(const __grid_constant__ RouteColsArgs c) {
+    if (blockIdx.x == 0) route_prefetch_l2(c.a);
     STRATA_PDL_ENTRY();   // (pdl.hpp: before any global access)
     __shared__ alignas(16) unsigned char sbuf[sizeof(RouteArgs)];
     __shared__ int s_col;
@@ -6022,6 +6092,13 @@ static int route_topk_par() {
     static const int v = [] { const char* e = getenv("STRATA_GLM_TOPK_PAR"); return e == nullptr || std::atoi(e) != 0 ? 1 : 0; }();
     return v;
 }
+// STRATA_GLM_ROUTE_PLAN_EARLY=0/1 (RouteArgs::plan_early); unset: the model's default (route_plan_early_default)
+static int g_plan_early_default = 0;
+void route_plan_early_default(bool on) { g_plan_early_default = on ? 1 : 0; }
+static int route_plan_early() {
+    static const int v = [] { const char* e = getenv("STRATA_GLM_ROUTE_PLAN_EARLY"); return e == nullptr ? -1 : std::atoi(e) != 0 ? 1 : 0; }();
+    return v < 0 ? g_plan_early_default : v;
+}
 void sh_swiglu(const float* sh_gate, const float* sh_up, float sh_limit, int n_ff_sh, void* sh_hq, cudaStream_t s) {
     pdl_launch(sh_swiglu_kernel, (n_ff_sh + ROUTE_THREADS - 1) / ROUTE_THREADS, ROUTE_THREADS, 0, s, sh_gate, sh_up, sh_limit,
                                                                                             n_ff_sh, (block_q8_1*) sh_hq);
@@ -6052,6 +6129,7 @@ void moe_route(const float* logits, const float* bias, int n_expert, int k, floa
     a.prof = prof;
     a.win_more = win_more;
     a.topk_par = route_topk_par();
+    a.plan_early = route_plan_early();
     // STRATA_GLM_ROUTE_EARLY=1: x written at the route kernel's start (float4, beside the scores and the plan);
     // default 0: after the plan, as before - measured the same on an RTX 5090 + iGPU lane (the system fence, not the
     // store, is what the request waits for): 3 x 2 answers, 83.4 / 85.6 against 83.6 / 91.2 tok/s
@@ -6093,6 +6171,7 @@ bool moe_route_cols(const float* logits, size_t logit_stride, const float* bias,
     c.a.n_embd = (int) x_stride;   // (a column's x: n_embd floats)
     c.a.prof = prof;
     c.a.topk_par = route_topk_par();
+    c.a.plan_early = route_plan_early();
     c.nc = nc;
     c.sync = sync;
     c.quiet = quiet && d0.helper_owned == nullptr && c.a.cpu_plan == 0ull ? 1 : 0;
@@ -6894,5 +6973,112 @@ void argmax_mb(const float* x, int n, int* out, void* scratch, cudaStream_t s) {
     launch_check("argmax_mb");
 }
 size_t argmax_mb_scratch_bytes() { return (size_t) kAmBlocks * 8 + 16; }
+
+// argmax_mb_kernel over T columns in one launch (grid (kAmBlocks, T): column blockIdx.y at x + y ld, its own scratch
+// and ticket): each column's pick is argmax_mb_kernel's - the same index as argmax_kernel's.  mx (optional): the
+// picked value (the largest non-NaN entry; -inf when every entry is NaN)
+__global__ void __launch_bounds__(256) argmax_mbc_kernel(const float* __restrict__ x, int n, size_t ld,
+                                                         int* __restrict__ out, float* __restrict__ mx,
+                                                         unsigned int* __restrict__ scratch) {
+    const int col = blockIdx.y;
+    x += (size_t) col * ld;
+    float* pv = (float*) (scratch + (size_t) col * (2 * kAmBlocks + 4));
+    int* pi = (int*) (pv + kAmBlocks);
+    unsigned int* ticket = (unsigned int*) (pi + kAmBlocks);
+    __shared__ float sv[8];
+    __shared__ int si[8];
+    __shared__ bool last;
+    float best = -INFINITY;
+    int bi = 0x7fffffff;
+    const auto take = [&](float v, int i) {
+        if (v > best || (v == best && i < bi)) {
+            best = v;
+            bi = i;
+        }
+    };
+    const int n4 = n >> 2;
+    const int per = (n4 + gridDim.x - 1) / gridDim.x;
+    const int a0 = blockIdx.x * per, a1 = min(n4, a0 + per);
+    const float4* x4 = (const float4*) x;
+    for (int i = a0 + threadIdx.x; i < a1; i += blockDim.x) {
+        const float4 a = x4[i];
+        take(a.x, 4 * i);
+        take(a.y, 4 * i + 1);
+        take(a.z, 4 * i + 2);
+        take(a.w, 4 * i + 3);
+    }
+    if (blockIdx.x == gridDim.x - 1)
+        for (int i = 4 * n4 + threadIdx.x; i < n; i += blockDim.x) take(x[i], i);
+#pragma unroll
+    for (int o = 16; o > 0; o >>= 1) {
+        const float ov = __shfl_xor_sync(0xffffffffu, best, o);
+        const int oi = __shfl_xor_sync(0xffffffffu, bi, o);
+        if (ov > best || (ov == best && oi < bi)) { best = ov; bi = oi; }
+    }
+    const int lane = threadIdx.x & 31, w = threadIdx.x >> 5;
+    if (lane == 0) { sv[w] = best; si[w] = bi; }
+    __syncthreads();
+    if (threadIdx.x == 0) {
+        for (int i = 1; i < (int) (blockDim.x >> 5); ++i)
+            if (sv[i] > best || (sv[i] == best && si[i] < bi)) { best = sv[i]; bi = si[i]; }
+        pv[blockIdx.x] = best;
+        pi[blockIdx.x] = bi;
+        __threadfence();
+        last = atomicAdd(ticket, 1u) == gridDim.x - 1;
+    }
+    __syncthreads();
+    if (!last) return;
+    __threadfence();
+    best = -INFINITY;
+    bi = 0x7fffffff;
+    for (int b = threadIdx.x; b < (int) gridDim.x; b += blockDim.x) take(((const volatile float*) pv)[b], ((const volatile int*) pi)[b]);
+#pragma unroll
+    for (int o = 16; o > 0; o >>= 1) {
+        const float ov = __shfl_xor_sync(0xffffffffu, best, o);
+        const int oi = __shfl_xor_sync(0xffffffffu, bi, o);
+        if (ov > best || (ov == best && oi < bi)) { best = ov; bi = oi; }
+    }
+    __syncthreads();
+    if (lane == 0) { sv[w] = best; si[w] = bi; }
+    __syncthreads();
+    if (threadIdx.x == 0) {
+        for (int i = 1; i < (int) (blockDim.x >> 5); ++i)
+            if (sv[i] > best || (sv[i] == best && si[i] < bi)) { best = sv[i]; bi = si[i]; }
+        out[col] = bi;
+        if (mx != nullptr) mx[col] = best;
+        *ticket = 0u;   // (the next launch on this stream starts from zero)
+    }
+}
+// per device: kAmCols columns' scratch, zeroed once (the tickets go back to zero at the end of each launch)
+constexpr int kAmCols = 32;
+static unsigned int* argmax_cols_scratch() {
+    constexpr int kDevs = 64;
+    static unsigned int* buf[kDevs] = {};
+    int dev = 0;
+    if (cudaGetDevice(&dev) != cudaSuccess || dev < 0 || dev >= kDevs) return nullptr;
+    if (buf[dev] == nullptr) {
+        const size_t bytes = (size_t) kAmCols * (2 * kAmBlocks + 4) * 4;
+        unsigned int* p = nullptr;
+        if (cudaMalloc(&p, bytes) != cudaSuccess) { (void) cudaGetLastError(); return nullptr; }
+        cudaMemset(p, 0, bytes);
+        buf[dev] = p;
+    }
+    return buf[dev];
+}
+bool argmax_cols(const float* x, int n, size_t ld, int T, int* out, float* mx, cudaStream_t s) {
+    // STRATA_GLM_ARGMAX_COLS=0: argmax() a column (one block each), as before
+    static const bool on = [] { const char* v = getenv("STRATA_GLM_ARGMAX_COLS"); return v == nullptr || std::atoi(v) != 0; }();
+    if (T <= 0) return true;
+    unsigned int* sc = on ? argmax_cols_scratch() : nullptr;
+    if (sc == nullptr || T > kAmCols || (((uintptr_t) x) & 15u) != 0 || ((ld * 4) & 15u) != 0 || n < 4 * kAmBlocks * 256) {
+        if (mx != nullptr) return false;   // (the picked value: only this kernel gives it)
+        for (int t = 0; t < T; ++t) argmax(x + (size_t) t * ld, n, out + t, s);
+        return true;
+    }
+    strata::kernels::bias_apply(const_cast<float*>(x), T, n, (long long) ld, s);
+    argmax_mbc_kernel<<<dim3(kAmBlocks, (unsigned) T), 256, 0, s>>>(x, n, ld, out, mx, sc);
+    launch_check("argmax_cols");
+    return true;
+}
 
 }  // namespace strata::kernels::glmf

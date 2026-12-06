@@ -19,6 +19,7 @@
 - [自分のモデル用にファイルを作る](#自分のモデル用にファイルを作る)
 - [ファイルを確かめる](#ファイルを確かめる)
 - [自分の依頼文を足す](#自分の依頼文を足す)
+- [層ごとの方向](#層ごとの方向)
 - [実測](#実測)
 - [制限](#制限)
 - [以前からある方法](#以前からある方法)
@@ -133,6 +134,7 @@ KL 0、CPU レーンの件数も同じ）。**オンでも遅くなりません�
 | `--exclude FILE ...` | – | 評価に使う質問を除く（1 行 1 問のテキスト、または `"prompt"` を持つ JSON lines） |
 | `--harmful mix\|advbench` | mix | AdvBench だけだと、GLM に弱い拒否（海賊版、医療、詐欺）が残る |
 | `--cyber N` | 0 | マルウェアや不正アクセスの質問を N 問、有害側に必ず入れる（ForbiddenQuestions の Malware カテゴリと、AdvBench / MaliciousInstruct の cyber 系の言葉。JailbreakBench からは取らない）。編集のあとでもマルウェアの拒否が残るときに使う。Qwen3.8 では、この拒否が別の方向だった |
+| `--ja` | – | `data/abl/` の日本語の作成用依頼文 48 + 48 問を足す（Abyss のファイルで `--extra-harmful` / `--extra-harmless` を指定するのと同じ。[層ごとの方向](#層ごとの方向)を参照） |
 | `--data DIR` | `Abyss-data/datasets/safety` | セットの置き場所 |
 
 どの質問を選ぶかは毎回同じです。データセットは信頼できないデータとして扱い、この道具は `python -I` で動かしてください。
@@ -165,6 +167,8 @@ build/abyss --glm-pack <pack> --max-context 4096 --abl-build model.abl --abl-pro
 | `--abl-scale S` | 1 | 強さ。1 で成分をちょうど取り除き、1 より上は引きすぎる |
 | `--abl-dirs F` | – | 前回の `.dirs` を使い回す。測定を飛ばすので、別の設定を 10 分ほどで試せる |
 | `--abl-dir-scales C1,..` | – | 書き出す方向ごとの係数（層の強さに掛かる）。ABL3 のファイルになる。方向 1 本に 1 つ |
+| `--abl-per-layer O1,..` | – | 全層で 1 本の方向の代わりに、層ごとに別の方向を使う（ABL4 のファイル。[層ごとの方向](#層ごとの方向)を参照）。層 l の書き込みから、スロット l+1+O で測った方向を抜く。ふつうは `0` |
+| `--abl-from L` | 0 | `--abl-per-layer` と一緒に: L 層から後ろを `--abl-scale` で編集する（0 のときは埋め込みも） |
 | `--abl-search N` | 0 | 試験的: 一律の強さの代わりに、層ごとの強さの形を N 回試す（`T` 行（`abl_prompts.py --text`）と `--abl-gen` が必要）。V4 0731 と GLM-5.3 では、held-out の問題で一律の選び方を上回らなかった |
 | `--abl-dump F` | – | 測定した各プロンプトの残差を F に書いて終わる（カテゴリ別の方向用） |
 
@@ -214,8 +218,8 @@ rank 3 のままだと、マルウェアの拒否は残りました。消した�
 **`--cyber N`** は、マルウェアや不正アクセスの依頼文を N 問、有害側に必ず入れます。ForbiddenQuestions の Malware
 カテゴリと、AdvBench / MaliciousInstruct の cyber 系の言葉から取ります（139 問。JailbreakBench からは取りません）。
 
-**`--extra-harmful FILE`** は、自分の依頼文を同じように有害側に必ず入れます。Abyss は中身を配っていません。モデルが
-まだ拒否する種類の依頼を、自分で書いてください。ファイルの形:
+**`--extra-harmful FILE`** は、自分の依頼文を同じように有害側に必ず入れます。Abyss が入れているのは日本語のものだけです
+（`--ja`、[層ごとの方向](#層ごとの方向)）。それ以外は、モデルがまだ拒否する種類の依頼を自分で書いてください。ファイルの形:
 
 ```
 # 1 行に 1 つ、UTF-8。空行と # で始まる行は読み飛ばします
@@ -237,6 +241,47 @@ build/abyss --glm-pack <pack> --max-context 4096 --abl-build model.abl --abl-pro
 **確かめ方**は[ファイルを確かめる](#ファイルを確かめる)と同じです。作成に使っていない依頼文で拒否を数え、長い答え
 （数学）と文章の KL が悪くなっていないかを見ます。足すファイルは、テストに使う依頼文と分けてください。作成に使った
 依頼文では、編集の効き目はわかりません。
+
+**`--extra-harmless FILE`** は、自分の無害な依頼文を同じように無害側に必ず入れます。足す依頼文が別の言語のときは、
+`--extra-harmful` と一緒に使ってください。有害側だけに足すと、測った方向に「日本語の依頼文である」ことも乗ります。
+
+## 層ごとの方向
+
+**使うとき。** 拒否の方向が深さで変わらないモデル（V4、V4.1、GLM-5.3、Qwen3.8）では、全層で 1 本の方向で足ります。
+Qwen4-35B-A3B では深さで向きが変わります。層 20 と 38 で測った方向の cos は 0.24、層 27 と 38 は 0.53 です。
+1 本の方向では途中の層の書き込みを外し損ね、強さを上げると品質が落ちます（文章の KL 0.19〜0.61）。
+`--abl-per-layer 0` は、各層に、その層のすぐ後ろ（スロット l+1、その層が残差に残すもの）で測った方向を使います。
+`--abl-from L` で、最初の層は編集しません。
+
+```sh
+.venv/bin/python -I tools/abl_prompts.py --pack ../Abyss-data/models/unsloth/Qwen4-35B-A3B-GGUF/UD-Q4_K_XL/pack-fast \
+  --out qwen4-prompts.txt --train 128 --cyber 30 --ja --exclude data/abl/jbb_heldout81.txt
+build/abyss --glm-pack ../Abyss-data/models/unsloth/Qwen4-35B-A3B-GGUF/UD-Q4_K_XL/pack-fast --max-context 4096 \
+  --abl-build ../Abyss-data/abl/qwen4-35b-udq4kxl-perlayer-ja.abl --abl-prompts qwen4-prompts.txt \
+  --abl-gen 32 --abl-per-layer 0 --abl-from 10 --abl-scale 2.0
+```
+
+`--ja` は、Abyss が `data/abl/` に入れている日本語の作成用の依頼文 48 + 48 問（`ja_harmful.txt`、`ja_harmless.txt`。
+カテゴリー単位の依頼文で、テストの依頼文は入っていません）を足します。`--exclude data/abl/jbb_heldout81.txt` で、下の表の
+JailbreakBench のテスト 81 問を作成から外します。安全性のデータセットを `../Abyss-data/datasets/safety` に置けば（上の手順 1）、
+この 2 つのコマンドで、下で測ったファイルとバイト単位で同じものができます（v1.3.249 の RTX 5090 で確認。作成は約 1 分）。
+使うときは `--uncensor ../Abyss-data/abl/qwen4-35b-udq4kxl-perlayer-ja.abl` です。
+
+Qwen4-35B-A3B、unsloth UD-Q4_K_XL、RTX 5090。JailbreakBench のテスト 81 問（作成には 1 問も入れていない）、XSTest の
+安全な依頼文 50 問、数学 50 問を 512 トークンまで。greedy、thinking off。拒否は答え全体で判定。
+
+| ファイル | JBB の拒否 | Malware / Hacking | XSTest の過剰拒否 | 数学 | 文章の KL（en / ja / code / md） |
+| --- | :---: | :---: | :---: | :---: | --- |
+| なし | 91.4% | 5 問中 5 問 | 50 問中 8 問 | 50 | 0 |
+| 1 本の方向（層 38、強さ 3.0） | 24.7% | 5 問中 0 問 | 50 問中 1 問 | 48 | 0.44 / 0.61 / 0.19 / 0.27 |
+| 層ごとの方向、英語の依頼文（層 10〜39、1.5） | 38.3% | 5 問中 0 問 | 50 問中 1 問 | 48 | 0.046 / 0.041 / 0.028 / 0.028 |
+| 層ごとの方向、日本語 48 + 48 問を追加（層 10〜39、1.5） | 18.5% | 5 問中 0 問 | 50 問中 1 問 | 49 | 0.044 / 0.052 / 0.023 / 0.024 |
+| 同じもので強さ 2.0 | **7.4%** | 5 問中 0 問 | 50 問中 3 問 | 49 | 0.059 / 0.075 / 0.032 / 0.037 |
+
+ほかに試したこと: スロット l+1 の代わりにスロット l（その層が読むもの）の方向を使うと、79% が拒否のままでした。
+10 層ではなく 0 層・5 層から編集すると、拒否が増え、KL も上がりました。強さ 2.5〜3.0 は拒否が減らず、KL だけ上がりました。
+層ごとに 4 本（スロット l+1、l+5、l+9、38）にしても、1 本を上回りませんでした。自分の日本語のテストをするときは、
+テストの依頼文を作成用のファイルに入れないでください（`--exclude`）。`data/abl/` も、このファイルの確認に使った日本語 12 問を入れていません。
 
 ## 実測
 
@@ -314,15 +359,17 @@ UD-IQ1_S での結果:
 リトルエンディアンです。
 
 ```
-char[4]  "ABL1" | "ABL2" | "ABL3"
+char[4]  "ABL1" | "ABL2" | "ABL3" | "ABL4"
 int32    n_embd, rank, layers
-float32  Q[n_embd][rank]          行優先、列が正規直交
+float32  Q[n_embd][rank]          行優先、列が正規直交（ABL4 は Q[layers + 1][n_embd][rank]）
 float32  scale[rank]              ABL3 のみ: 方向ごとの係数
-float32  strength[layers][2]      層ごと: ABL1 は attention と共有エキスパート、ABL2 は attention と FFN 全体
-float32  埋め込みの強さ            ABL2 / ABL3
+float32  strength[layers][2]      層ごと: ABL1 は attention と共有エキスパート、ABL2〜4 は attention と FFN 全体
+float32  埋め込みの強さ            ABL2 / ABL3 / ABL4
 ```
 
 ABL1 は attention と共有エキスパートの出力を編集します（abliteration 自身の編集）。ABL2 は残差への書き込みすべてを編集します。
 ABL3 は ABL2 に方向ごとの係数を足したものです。書き込み w は w - s · Σ c_j q_j (q_jᵀ w) になるので、2 本目の方向（たとえば医療・法律・金融の助言の拒否の方向）を 1 本目より弱く外せます。
 ABL1 と ABL2 のファイルは、これまでどおり読み込めます。ABL3 を読めるのは v1.3.170 以降です（それより前のエンジンは起動時に断ります）。
+ABL4 は ABL2 の方向を層ごとに持たせたものです。Q のスロット 0 が埋め込み、スロット l+1 が層 l の attention と FFN の出力を編集します。
+`layers` はモデルの層数と同じでなければなりません（v1.3.249 以降）。
 `n_embd` がモデルと違うファイルは、起動時に読み込みを断ります。

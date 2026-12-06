@@ -306,8 +306,33 @@ static void* numa_pinned(size_t bytes) {
     cudaGetDevice(&dev);
     if (cudaDeviceGetAttribute(&ok, cudaDevAttrCanUseHostPointerForRegisteredMem, dev) != cudaSuccess || !ok) {
         cudaGetLastError();
+#if defined(STRATA_USE_HIP)
+        ok = 0;
+#else
         return nullptr;
+#endif
     }
+#if defined(STRATA_USE_HIP)
+    // HIP reports 0 for this attribute (AI PRO R9700, ROCm 10), so the tier came from cudaHostAlloc: a shared
+    // /dev/zero mapping in 4 KB pages that ROCr registers with KFD as a userptr.  Compaction migrates those pages,
+    // each move is an MMU invalidation, and KFD stops every GPU queue of the process until the range is valid again
+    // (decode stopped 2-11 s, about 1 run in 10).  Compaction skips transparent huge pages, so (STRATA_GLM_HIP_TIER_THP,
+    // default on from v1.3.255; 0: hipHostMalloc as before) the tier takes this path: registered, and used only when the
+    // device pointer of the registration is the host pointer (checked below)
+    // (the default on a discrete card only: an integrated GPU's tier - not measured - keeps hipHostMalloc)
+    static const int hip_thp = [] {
+        const char* t = getenv("STRATA_GLM_HIP_TIER_THP");
+        return t == nullptr ? -1 : (std::atoi(t) != 0 ? 1 : 0);
+    }();
+    int integ = 0;
+    if (hip_thp < 0 && cudaDeviceGetAttribute(&integ, cudaDevAttrIntegrated, dev) != cudaSuccess) {
+        cudaGetLastError();
+        integ = 1;
+    }
+    const bool hip_try = !ok && (hip_thp > 0 || (hip_thp < 0 && integ == 0));
+    if (hip_try) ok = 1;
+    if (!ok) return nullptr;
+#endif
     void* p = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     if (p == MAP_FAILED) return nullptr;
     unsigned long mask[4] = {0, 0, 0, 0};
@@ -347,6 +372,39 @@ static void* numa_pinned(size_t bytes) {
     else if (ram_thp() && huge_free > ((size_t) 1 << 30))
         thp_bytes = std::min(bytes, (huge_free - ((size_t) 1 << 30)) & ~(((size_t) 2 << 20) - 1));
     if (thp_bytes > 0) madvise(p, thp_bytes, MADV_HUGEPAGE);
+#if defined(STRATA_USE_HIP)
+    // STRATA_GLM_HIP_TIER_COLLAPSE (default on from v1.3.255): the part the free 2 MB blocks did not cover is faulted in
+    // 4 KB pages and then collapsed into huge pages (MADV_COLLAPSE reclaims / compacts for this process, synchronously),
+    // so the whole registered tier sits in pages compaction skips - a part left in 4 KB pages stalled more than none
+    // (AI PRO R9700 under page-cache pressure, GLM S1 / V4 L97: runs with a > 0.5 s stop 11/12 -> 1/12 and 0/12; the load
+    // 3-65 s longer)
+    static const bool hip_collapse = [] {
+        const char* t = getenv("STRATA_GLM_HIP_TIER_COLLAPSE");
+        return t == nullptr || std::atoi(t) != 0;
+    }();
+    if (hip_try && hip_collapse && thp_bytes < bytes) {
+        const auto t0 = std::chrono::steady_clock::now();
+        uint8_t* q = (uint8_t*) p;
+        const size_t from = thp_bytes, chunk = (size_t) 256 << 20;
+        for (size_t o = from; o < bytes; o += 4096) q[o] = 0;
+        size_t got = 0;
+        for (size_t o = from; o < bytes; o += chunk) {
+            const size_t n = std::min(chunk, bytes - o);
+            if (madvise(q + o, n, 25 /* MADV_COLLAPSE */) == 0) {
+                got += n;
+                continue;
+            }
+            // a chunk that did not collapse whole (one 2 MB block short): again 2 MB at a time, so one failure leaves
+            // 2 MB in 4 KB pages, not 256 MB
+            const size_t h = (size_t) 2 << 20;
+            for (size_t u = (o + h - 1) & ~(h - 1); u + h <= o + n; u += h)
+                if (madvise(q + u, h, 25) == 0) got += h;
+        }
+        std::fprintf(stderr, "glm fast: RAM tier: MADV_COLLAPSE on %.1f GB (%.1f GB collapsed) in %.1f s\n",
+                     (double) (bytes - from) / 1073741824.0, (double) got / 1073741824.0,
+                     std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+    }
+#endif
     // (the registration faults the pages in, one thread: faulting them from 16 threads first started ~40 s sooner but
     // left fewer huge pages - the CPU lane read its experts 6-8% slower, 2-socket Xeon 6152)
     if ((nodes.size() >= 2 &&
@@ -356,6 +414,17 @@ static void* numa_pinned(size_t bytes) {
         munmap(p, bytes);
         return nullptr;
     }
+#if defined(STRATA_USE_HIP)
+    if (hip_try) {
+        void* d = nullptr;
+        if (cudaHostGetDevicePointer(&d, p, 0) != cudaSuccess || d != p) {
+            cudaGetLastError();
+            cudaHostUnregister(p);
+            munmap(p, bytes);
+            return nullptr;
+        }
+    }
+#endif
     if (ram_thp()) {   // what the faults gave: the process's huge pages before and after this tier
         long long huge_kb = 0;
         if (FILE* sm = std::fopen("/proc/self/smaps_rollup", "r")) {
@@ -655,6 +724,10 @@ void read_slice(const Glm5Model::Shard& sh, uint64_t off, size_t len, uint8_t* d
     std::memcpy(dst, sh.base + off, len);
 #endif
 }
+
+int64_t ram_avail_bytes() { return avail_ram_now(); }
+int64_t ram_total_bytes() { return mem_total(); }
+double ram_tier_headroom_gb(bool unified) { return ram_headroom_gb(unified); }
 
 }  // namespace glmfast
 
@@ -5359,6 +5432,13 @@ void Glm5Model::fast_destroy() {
                      (unsigned long long) F->kda_graphs.replays,
                      (unsigned long long) F->kda_graphs.invalidations);
     F->kda_graphs.clear();   // before the graph's buffers and streams are freed
+#if defined(STRATA_USE_HIP)
+    if (F->hg_caps || F->hg_fail)
+        std::fprintf(stderr, "qwen4exp token graphs: %llu captures, %llu replays, %llu re-captures, %llu refused\n",
+                     F->hg_caps, F->hg_reps, F->hg_recap, F->hg_fail);
+    for (cudaGraphExec_t& e : F->hg_exec)
+        if (e != nullptr) { cudaGraphExecDestroy(e); e = nullptr; }
+#endif
 #ifdef __linux__
     if (F->igpu_lib != nullptr) {   // (unregisters the RAM tier before it is freed)
         if (F->igpu_falls.load() > 0 || F->igpu_early.load() > 0)
@@ -7927,6 +8007,22 @@ bool Glm5Model::fast_moe(int il, bool& pf_pending, std::string& err) {
     }
     if (!gf::mv(j, nj, s)) { err = "glm fast: router / shared expert"; return false; }
     if (F->prof_on) F->mark("router_shexp_mv");
+    // the AMD path (STRATA_HIP_PATH bit 16, qwen4exp, no CPU lane): the late shared gate/up GEMV before the route,
+    // and its SwiGLU + q8_1 in the route launch's extra blocks (moe_route_kernel's blocks > 0: sh_swiglu_kernel's
+    // code) - a launch less a layer, the same bits (the same two GEMVs, the same expression).  "Late" exists for a
+    // CPU / iGPU lane's request; with every expert in VRAM there is none to hurry
+    bool hip_sh = false;
+#if defined(STRATA_USE_HIP)
+    hip_sh = (strata::kernels::q35::hip_path() & 16) != 0 && g.q4x && late && !sh_f && F->cpu_plan == 0ull &&
+             !Ly.exl3 && Ly.tid2eid == nullptr;
+    if (hip_sh) {
+        gf::MvJob sj[2];
+        sj[0] = {Ly.sh_gate.q, F->xq, F->x, F->sh_g, nullptr, 1.0f, Ly.sh_gate.type, g.n_embd, FFs};
+        sj[1] = {Ly.sh_up.q, F->xq, F->x, F->sh_u, nullptr, 1.0f, Ly.sh_up.type, g.n_embd, FFs};
+        if (!gf::mv(sj, 2, s)) { err = "glm fast: shared expert"; return false; }
+    }
+#endif
+    const bool sh_route = !late || hip_sh;   // (the route launch takes the shared SwiGLU)
     // the prefetch list of THIS route lives in the buffer of this layer's parity (the side stream may still
     // read the previous layer's list while this route writes)
     gf::MoeDev md = F->md;
@@ -7960,7 +8056,7 @@ bool Glm5Model::fast_moe(int il, bool& pf_pending, std::string& err) {
     const float* rbias = vl ? Ly.router_bias_vl : Ly.router_bias;
     if (g.ling && g.ling_group > 1) rbias = ling_group_bias(il, F->rlog, rbias, s);
     gf::moe_route(F->rlog, rbias, g.n_expert, g.n_exp_used, g.w_scale, g.norm_w != 0, il, F->x,
-                  g.n_embd, md, late ? nullptr : F->sh_g, late ? nullptr : F->sh_u, g.lim_shexp(il), late ? 0 : FFs,
+                  g.n_embd, md, sh_route ? F->sh_g : nullptr, sh_route ? F->sh_u : nullptr, g.lim_shexp(il), sh_route ? FFs : 0,
                   F->sh_hq, s,
                   pred ? F->plog : nullptr, pred ? (F->cur_img && F->L[(size_t) il + 1].router_bias_vl ? F->L[(size_t) il + 1].router_bias_vl
                                                                     : F->L[(size_t) il + 1].router_bias)
@@ -7990,7 +8086,7 @@ bool Glm5Model::fast_moe(int il, bool& pf_pending, std::string& err) {
     if (pf && pf_at == 0) issue_prefetch();
     // STRATA_GLM_BG_IDLE: queued tier copies across the link while the CPU lane computes (FastState::bg_moe)
     if (F->bg_moe > 0 && !F->kda_graph_on) F->bg_drain(s, F->bg_moe, F->bg_moe_mask);
-    if (late) {
+    if (late && !hip_sh) {
         gf::MvJob sj[2];
         sj[0] = {Ly.sh_gate.q, F->xq, F->x, F->sh_g, nullptr, 1.0f, Ly.sh_gate.type, g.n_embd, FFs};
         sj[1] = {Ly.sh_up.q, F->xq, F->x, F->sh_u, nullptr, 1.0f, Ly.sh_up.type, g.n_embd, FFs};
@@ -8550,8 +8646,10 @@ bool Glm5Model::fast_token(int32_t token, std::string& err) {
 #else
     static const bool early_env = [] { const char* v = getenv("STRATA_Q4X_EARLY_BOUNDARY"); return v == nullptr || std::atoi(v) != 0; }();
 #endif
+    // (with DFlash 2 too, 2026-12-04: the drafter reads no expert, and a verify window right after skips its own
+    // boundary as the token does - dsv4_verify.cu; STRATA_Q4X_DFLASH_FAST=0: off with it, as v1.3.246)
     const bool early_b = early_env && g.q4x && tail == this && next_port_ == nullptr && !q35_mtp_on() &&
-                         dfl_ == nullptr && dsp_ == nullptr;
+                         (dfl_ == nullptr || dfl_fast_on()) && dsp_ == nullptr;
     F->early_b_pos = -1;
     if (early_b) {
         if (F->ev_body == nullptr && cudaEventCreateWithFlags(&F->ev_body, cudaEventDisableTiming) != cudaSuccess) {

@@ -896,7 +896,7 @@ bool Glm5Model::verify_moe(int il, int tb, int T, const std::vector<int32_t>& to
         const char* v = getenv("STRATA_GLM_ROUTE_COLS");
         return v == nullptr ? -1 : std::atoi(v) != 0 ? 1 : 0;
     }();
-    // STRATA_GLM_ROUTE_QUIET (default on for inkling): a launch whose columns write no shared state (every expert
+    // STRATA_GLM_ROUTE_QUIET (default on for inkling and qwen4exp): a launch whose columns write no shared state (every expert
     // resident, no CPU lane) routes them all at once - the same plans and requests (gf::moe_route_cols' quiet)
     static const int route_quiet = [] {
         const char* v = getenv("STRATA_GLM_ROUTE_QUIET");
@@ -904,7 +904,10 @@ bool Glm5Model::verify_moe(int il, int tb, int T, const std::vector<int32_t>& to
     }();
     // (from STRATA_GLM_ROUTE_QUIET_MIN columns, default 4: at 2 the meeting cost more than the one turn it saves -
     // 7.82 -> 8.02 ms a step; 4: 11.03 -> 10.97, 8: 16.96 -> 16.42, inkling --parallel, RTX 5090)
-    static const int route_quiet_min = [] { const char* v = getenv("STRATA_GLM_ROUTE_QUIET_MIN"); return v ? std::atoi(v) : 4; }();
+    // (qwen4exp: on from 2 columns - with the routes' plan early the meeting costs less than one turn: MTP 3-column
+    // windows and DFlash 2's, RTX 5090)
+    static const int route_quiet_min = [] { const char* v = getenv("STRATA_GLM_ROUTE_QUIET_MIN"); return v ? std::atoi(v) : -1; }();
+    const int quiet_min = route_quiet_min >= 0 ? route_quiet_min : g.q4x ? 2 : 4;
     bool routed = false;
     if ((route_cols < 0 ? g.q4x || g.ink : route_cols != 0) && !g.ling && T > 1 && (late || FFs == 0) && V->route_sync != nullptr &&
         !F->prof_on) {
@@ -915,7 +918,7 @@ bool Glm5Model::verify_moe(int il, int tb, int T, const std::vector<int32_t>& to
                                     k, g.w_scale, g.norm_w != 0, il, V->x + (size_t) tb * E, (size_t) E,
                                     V->md.data() + tb, T, V->route_sync, s, fast_skip_from(il),
                                     lane ? F->cpu_plan : 0ull, promote_min, pf_rank, g.gating, hid, fast_skip_w(il),
-                                    F->tail_skip_disk ? 1 : 0, (route_quiet < 0 ? g.ink : route_quiet != 0) && T >= route_quiet_min);
+                                    F->tail_skip_disk ? 1 : 0, (route_quiet < 0 ? g.ink || g.q4x : route_quiet != 0) && T >= quiet_min);
         if (routed) F->expected += T;
     }
     for (int t = tb; t < tb + T && !routed; ++t) {
@@ -1186,10 +1189,16 @@ bool Glm5Model::verify(const std::vector<int32_t>& toks, std::string& err) {
         if (F->gap_live)
             F->gap_host += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - F->t_ready).count();
     }
-    // between windows (every device idle): finished promotions go live in the device tables
-    for (Glm5Model* m = this; m != nullptr; m = m->split_next_.get()) {
-        cudaSetDevice(m->dev_);
-        if (!m->fast_boundary(err)) return false;
+    // between windows (every device idle): finished promotions go live in the device tables - unless the token before
+    // ran this position's boundary during its head (STRATA_Q4X_EARLY_BOUNDARY with DFlash 2: fast_token)
+    if (F->early_b_pos >= 0 && F->early_b_pos == p0 && next_port_ == nullptr && split_next_ == nullptr) {
+        F->early_b_pos = -1;
+    } else {
+        F->early_b_pos = -1;
+        for (Glm5Model* m = this; m != nullptr; m = m->split_next_.get()) {
+            cudaSetDevice(m->dev_);
+            if (!m->fast_boundary(err)) return false;
+        }
     }
     cudaSetDevice(dev_);
     const auto t0 = std::chrono::steady_clock::now();
@@ -2227,6 +2236,12 @@ bool Glm5Model::q4x_mix_cols(float* R, int T, const float* norm, const WSlot& do
     j[0] = {down.q, V->q4_xnq, V->q4_xn, V->q4_lo, nullptr, 1.0f, down.type, HE, LR};
     if (inject != nullptr) j[1] = {inject->q, V->q4_xnq, V->q4_xn, inj_out, nullptr, 1.0f, inject->type, HE, g.hc};
     if (!q4x_mvn(j, inject != nullptr ? 2 : 1, T, s)) { err = "qwen4exp verify: the hyper-connection's down / inject"; return false; }
+#if defined(STRATA_USE_HIP)
+    // the AMD path (STRATA_HIP_PATH bit 1): silu + up + mix a launch over the columns - each column the token path's
+    // bits (mv's up, not mvn's), as with STRATA_Q4X_VERIFY_EXACT=1
+    if ((q35::hip_path() & 1) && q35::hc4_upmix_hip(V->q4_lo, LR, up.type, up.q, V->q4_xn, E, g.hc, T, V->q4_gate, x, s, xq))
+        return true;
+#endif
     q35::silu_scale(V->q4_lo, T * LR, 1.0f / (float) g.hc, s, V->q4_loq);
     gf::MvJob u = {up.q, V->q4_loq, V->q4_lo, V->q4_gate, nullptr, 1.0f, up.type, LR, HE};
     if (!q4x_mvn(&u, 1, T, s)) { err = "qwen4exp verify: the hyper-connection's up"; return false; }
@@ -2258,7 +2273,8 @@ bool Glm5Model::verify_part_q4x(const std::vector<int32_t>& toks, int64_t p0, st
     V->q35_p0 = p0;
     for (int t = 0; t < T; ++t) V->q35_toks[t] = toks[(size_t) t];
     const bool prof = F->prof_on;   // STRATA_GLM_PROF: the window's phases as q4w_*
-    // STRATA_GLM_GRAPH=0/1: the per-layer graphs below off / on (default: on with CUDA, off with HIP - not measured)
+    // STRATA_GLM_GRAPH=0/1: the per-layer graphs below off / on (default on, HIP too since the token graphs - AI PRO R9700,
+    // Qwen4-35B-A3B with the token graphs: MTP code 101.5 -> 105.8 tok/s, n-gram 99.3 -> 101.8, the same tokens)
     static const bool q4g_moe = [] {
         const char* v = getenv("STRATA_GLM_GRAPH_MOE");
         return v == nullptr || std::atoi(v) != 0;
@@ -2280,11 +2296,7 @@ bool Glm5Model::verify_part_q4x(const std::vector<int32_t>& toks, int64_t p0, st
     }();
     static const bool q4g_on = [] {
         const char* v = getenv("STRATA_GLM_GRAPH");
-#if defined(STRATA_USE_HIP)
-        return v != nullptr && std::atoi(v) != 0;
-#else
         return v == nullptr || std::atoi(v) != 0;
-#endif
     }();
     if (prof) F->mark("q4w_start");
     if (q35_mtp_on() && !q35_mtp_pend_commit(toks[0], err)) return false;   // (the drafter: the last position's row)
@@ -2429,7 +2441,8 @@ bool Glm5Model::verify_part_q4x(const std::vector<int32_t>& toks, int64_t p0, st
                 static const bool gdn_fuse = [] {
                     const char* v = getenv("STRATA_Q4X_GDN_FUSE");
     #if defined(STRATA_USE_HIP)
-                    return v != nullptr && std::atoi(v) != 0;
+                    if (v == nullptr) return (q35::hip_path() & 2) != 0;   // (the AMD path, STRATA_HIP_PATH bit 2)
+                    return std::atoi(v) != 0;
     #else
                     return v == nullptr || std::atoi(v) != 0;
     #endif
@@ -2658,10 +2671,12 @@ bool Glm5Model::verify_part_q4x(const std::vector<int32_t>& toks, int64_t p0, st
             if (!gf::mv(&ot, 1, s)) { err = "qwen4exp verify: output head (type " + std::to_string(ow.type) + ")"; return false; }
         }
     }
+    // (the columns' argmax in one launch of argmax_mb's blocks a column - the same picks; STRATA_GLM_ARGMAX_COLS=0: a
+    // one-block argmax a column, ~17 us each on an RTX 5090)
     if (F->zero_copy) {
-        for (int t = 0; t < T; ++t) gf::argmax(V->logits + (size_t) t * g.n_vocab, g.n_vocab, V->tok_hd + t, s);
+        gf::argmax_cols(V->logits, g.n_vocab, (size_t) g.n_vocab, T, V->tok_hd, nullptr, s);
     } else {
-        for (int t = 0; t < T; ++t) gf::argmax(V->logits + (size_t) t * g.n_vocab, g.n_vocab, V->tok + t, s);
+        gf::argmax_cols(V->logits, g.n_vocab, (size_t) g.n_vocab, T, V->tok, nullptr, s);
         cudaMemcpyAsync(V->tok_h, V->tok, (size_t) T * sizeof(int), cudaMemcpyDeviceToHost, s);
     }
     if (prof) F->mark("q4w_head");
@@ -2852,17 +2867,21 @@ void Glm5Model::kda_copy_layer(int il, int li, bool restore, float* bak) {
 // token path's (v1.3.125) - on CUDA in one launch that reads the weights once (gf::mvn_mv's typed kernels), on HIP as a
 // mv() a column (HIP's mv fuses small calls of mixed types; mvn_mv does not reproduce that): every dense weight and the
 // output head read once per column, an R9700 on Qwen3.8 + MTP 87 -> 67 tok/s.  STRATA_Q4X_VERIFY_EXACT=1 / 0 forces
-// either (STRATA_DETERMINISTIC sets 1); default 1 on CUDA, 0 on HIP (gf::mvn: the weights read once, as before v1.3.125
-// - drafts can then part from spec=0 late in an answer, as they did there)
+// either (STRATA_DETERMINISTIC sets 1); default 1 on CUDA.  On HIP the default is 0 for Qwen3.8-Flash-Next (gf::mvn: the
+// weights read once, as before v1.3.125 - drafts can then part from spec=0 late in an answer, as they did there) and 1
+// for every other qwen4exp model (Qwen4: v1.3.254, an R9700 on Qwen4-35B-A3B kept the drafters' greedy answers equal to
+// the ones without, at ~10% of MTP / DFlash 2's speed).  Qwen3.8-Flash-Next by its geometry: n_embd 2560, hc_lr 320
+// (Qwen4-35B-A3B 2048 / 256)
 bool Glm5Model::q4x_mvn(const void* jobs, int n, int T, cudaStream_t s) {
-    static const bool exact = [] {
+    static const int env = [] {
         const char* v = getenv("STRATA_Q4X_VERIFY_EXACT");
-#if defined(STRATA_USE_HIP)
-        return v != nullptr && std::atoi(v) != 0;
-#else
-        return v == nullptr || std::atoi(v) != 0;
-#endif
+        return v == nullptr ? -1 : (std::atoi(v) != 0 ? 1 : 0);
     }();
+#if defined(STRATA_USE_HIP)
+    const bool exact = env >= 0 ? env != 0 : !(g_.n_embd == 2560 && g_.hc_lr == 320);
+#else
+    const bool exact = env != 0;
+#endif
     return exact ? glm_mvn(jobs, n, T, s) : gf::mvn((const gf::MvJob*) jobs, n, T, s);
 }
 
@@ -2881,7 +2900,7 @@ bool Glm5Model::ds_mvn(const void* jobs, int n, int T, cudaStream_t s) {
 // the dense qwen35's verify window (Qwen3.8-27B with its NextN drafter or the n-gram windows): gf::mvn's one launch a
 // type summed some columns in another order than the token path's mv() (UD-IQ2_XXS / UD-IQ3_XXS: greedy answers with
 // drafts parted from the ones without at token 100-160 of a 4K prompt), so glm_mvn gives each column mv()'s sums -
-// STRATA_Q35_VERIFY_EXACT=0: gf::mvn (default on CUDA; HIP 0, as STRATA_Q4X_VERIFY_EXACT; STRATA_DETERMINISTIC sets 1)
+// STRATA_Q35_VERIFY_EXACT=0: gf::mvn (default on CUDA; HIP 0, as Qwen3.8-Flash-Next's STRATA_Q4X_VERIFY_EXACT; STRATA_DETERMINISTIC sets 1)
 static bool q35_exact(const Glm5Geometry& g) {
     static const bool on = [] {
         const char* v = getenv("STRATA_Q35_VERIFY_EXACT");

@@ -8,6 +8,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cuda_runtime.h>
 
 namespace strata::kernels::q35 {
@@ -133,6 +134,11 @@ void attn_kv_rows(const float* k, const float* v, const float* k_norm, float eps
                   float rope_base, int64_t p0, int T, uint16_t* kc, uint16_t* vc, cudaStream_t s, int kv = 0);
 /// out[0] = softmax(logits)[tok[0]] over n logits (a draft's confidence).
 void top_prob(const float* logits, int n, const int* tok, float* out, cudaStream_t s);
+/// top_prob with the max given (mx: one float on the device - argmax_cols' picked value): the same bits, the sum over 8
+/// blocks of a warp instead of one block (false: not launched - use top_prob)
+bool top_prob_m(const float* logits, int n, const int* tok, const float* mx, float* out, cudaStream_t s);
+/// glmf::argmax(logits) into tok, then top_prob into conf - the same index and bits, faster (argmax_cols + top_prob_m)
+void argmax_top_prob(const float* logits, int n, int* tok, float* conf, cudaStream_t s);
 /// ffn[t] *= sigmoid(x[t] . w) over T rows of n (the shared expert's gate from its input rows).
 void shexp_gate_rows(const float* x, const float* w, float* ffn, int T, int n, cudaStream_t s);
 
@@ -151,6 +157,29 @@ void silu_scale(float* x, int n, float a, cudaStream_t s, void* xq = nullptr);  
 void hc4_mix(const float* xn, const float* gate, int n_embd, int hc, int T, float* mixed, cudaStream_t s,
              void* xq = nullptr);   // xq: mixed's q8_1 too
 
+#if defined(STRATA_USE_HIP)
+/// STRATA_HIP_PATH: the AMD (HIP) decode path's pieces, a bit mask - unset: kHipPathDefault (the pieces measured
+/// faster on an AI PRO R9700), 0: none (the shared CUDA-shaped launches), else the mask.  Every piece keeps the bits
+/// of the launches it replaces.  1: hc4_upmix_hip (the hyper-connection's silu + up + mix in one launch); 2: the
+/// delta-net core in one launch (q35::gdn_core, STRATA_Q4X_GDN_FUSE's default); 4: hc4_combine_norm 1024 threads a stream; 16: the shared
+/// expert's gate/up before the route and its SwiGLU in the route launch (fast_moe, no CPU lane); 32:
+/// the qwen4exp PLE table in RAM page-locked with mlock, not registered with the GPU (a KFD userptr)
+constexpr int kHipPathDefault = 1 | 2 | 4 | 16 | 32;
+inline int hip_path() {
+    static const int m = [] {
+        const char* v = std::getenv("STRATA_HIP_PATH");
+        return v == nullptr ? kHipPathDefault : (int) std::strtol(v, nullptr, 0);
+    }();
+    return m;
+}
+#endif
+#if defined(STRATA_USE_HIP)
+/// the AMD path (STRATA_HIP_PATH): silu_scale(lo / hc) + mv(up) + hc4_mix over T columns in one launch, the same bits
+/// as those three (Q8_0 up, hc 4, lr a multiple of 32 up to 512); false (nothing launched): another shape or type.
+/// lo [T][lr] (not rewritten), gate [T][hc][n_embd], mixed [T][n_embd], xq: mixed's q8_1
+bool hc4_upmix_hip(const float* lo, int lr, int up_type, const void* up, const float* xn, int n_embd, int hc, int T,
+                   float* gate, float* mixed, cudaStream_t s, void* xq = nullptr);
+#endif
 /// qwen4exp's whole hyper-connection mix of one row in two launches, bit-identical to hc4_combine_norm + mv(down, inject)
 /// + silu_scale + mv(up) + hc4_mix with BF16 down / inject / up (the same sums in the same order): a - every block the
 /// streams' combine and norm into its own shared copy of xn (R is read, not written), then 8 rows of down / inject;

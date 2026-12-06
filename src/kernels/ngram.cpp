@@ -5,7 +5,11 @@
 #include "strata/artifact/gguf_reader.hpp"
 #include "strata/kernels/f16_bits.hpp"
 #include "strata/ngram/ple_reader.hpp"
+#include "strata/platform/direct_file.hpp"
 
+#include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <vector>
@@ -121,6 +125,20 @@ void q5_1_dequant_row(const uint8_t* row, float* out160, int n) {
     }
 }
 
+void q4_0_dequant_row(const uint8_t* row, float* out160, int n) {
+    for (int b = 0; b < n / 32; ++b) {
+        const uint8_t* blk = row + (size_t) b * 18;   // ggml's block_q4_0: f16 d | 16 bytes of nibbles, value (q - 8) * d
+        uint16_t dbits;
+        std::memcpy(&dbits, blk, 2);
+        const float d = f32_from_f16(dbits);
+        const uint8_t* qs = blk + 2;
+        for (int j = 0; j < 16; ++j) {
+            out160[b * 32 + j] = d * (float) ((qs[j] & 0x0F) - 8);
+            out160[b * 32 + j + 16] = d * (float) ((qs[j] >> 4) - 8);
+        }
+    }
+}
+
 void q5_0_dequant_row(const uint8_t* row, float* out160, int n) {
     for (int b = 0; b < n / 32; ++b) {
         const uint8_t* blk = row + (size_t) b * 22;   // ggml's block_q5_0: f16 d | u32 high bits | 16 bytes of nibbles
@@ -137,6 +155,21 @@ void q5_0_dequant_row(const uint8_t* row, float* out160, int n) {
             out160[b * 32 + j + 16] = d * (float) x1;
         }
     }
+}
+
+// FP8 E4M3 (fn) codes times the table's one scale (RadixArk's Qwen4-35B-A3B-NVFP4: ModelOpt's FP8 n-gram table, a
+// float32 scale): each value e4m3(code) * scale in float32 - the checkpoint's own numbers, nothing re-quantized
+void fp8_e4m3_row(const uint8_t* row, float* out160, int n, float scale) {
+    static const auto lut = [] {
+        std::array<float, 256> t{};
+        for (int c = 0; c < 256; ++c) {
+            const int e = (c >> 3) & 0xF, m = c & 7;
+            const float v = e == 0 ? std::ldexp((float) m, -9) : std::ldexp(1.0f + (float) m / 8.0f, e - 7);
+            t[(size_t) c] = (e == 15 && m == 7) ? 0.0f : ((c & 0x80) ? -v : v);   // (0x7F / 0xFF, NaN: read as 0)
+        }
+        return t;
+    }();
+    for (int i = 0; i < n; ++i) out160[i] = lut[row[i]] * scale;
 }
 
 void bf16_row(const uint8_t* row, float* out160, int n) {
@@ -163,10 +196,69 @@ void iq4nl_dequant_row(const uint8_t* row, float* out160, int n) {
     }
 }
 
+// PleIo::Ram's load: [off, off + need) of `path` into one page-aligned buffer, by unbuffered 16 MB reads kept 16 deep
+// (the table goes straight to its buffer, not through the file cache as well).  `base` / `base_bytes` is the
+// allocation, `lead` the table's first byte in it.
+static bool ple_load_resident(const std::string& path, uint64_t off, uint64_t need, uint8_t*& base,
+                              uint64_t& base_bytes, uint64_t& lead, std::string& err) {
+    using strata::platform::DirectFile;
+    DirectFile f;
+    if (!f.open(path, err)) return false;
+    const uint64_t A = DirectFile::alignment();
+    const uint64_t a0 = off / A * A, end = off + need - a0;   // (end: relative to a0)
+    const uint64_t len = (end + A - 1) / A * A;
+    auto* buf = (uint8_t*) DirectFile::alloc_aligned((size_t) len);
+    if (buf == nullptr) {
+        err = "cannot allocate " + std::to_string(len >> 20) + " MB for the table";
+        return false;
+    }
+    constexpr uint64_t kChunk = 16ull << 20;
+    constexpr int kDepth = 16;
+    uint64_t next = 0;
+    int inflight = 0;
+    bool ok = true;
+    strata::platform::Completion c[kDepth];
+    while (inflight > 0 || (ok && next < len)) {
+        while (ok && inflight < kDepth && next < len) {
+            const uint32_t l = (uint32_t) std::min<uint64_t>(kChunk, len - next);
+            if (!f.submit(a0 + next, buf + next, l, next, err)) { ok = false; break; }
+            next += l;
+            ++inflight;
+        }
+        if (inflight == 0) break;
+        const int n = f.wait(c, kDepth, -1);
+        for (int i = 0; i < n; ++i) {
+            if (c[i].tag == DirectFile::WAKE_TAG) continue;
+            --inflight;
+            const uint64_t at = c[i].tag;
+            const uint64_t l = std::min<uint64_t>(kChunk, len - at);
+            // (short only at the end of the file, and never short of the table's last byte)
+            if (ok && (!c[i].ok || (c[i].bytes < l && at + c[i].bytes < end))) {
+                ok = false;
+                err = "a table read failed at offset " + std::to_string(a0 + at);
+            }
+        }
+    }
+    if (!ok) {
+        DirectFile::free_aligned(buf);
+        return false;
+    }
+    base = buf;
+    base_bytes = len;
+    lead = off - a0;
+    return true;
+}
+
 // ---------------------------------------------------------------------------------------------------
 struct PleTable::Impl {
     GgufFile* file = nullptr;
     const uint8_t* data = nullptr;
+    // PleIo::Ram: the loaded table (data points into it), whether io.pin locked it, the load's seconds
+    uint8_t* res = nullptr;
+    uint64_t res_bytes = 0;
+    bool res_pinned = false;
+    void (*unpin)(void*) = nullptr;
+    double res_load_s = 0;
     uint64_t n_rows = 0;
     mutable uint64_t bytes_read = 0;
     // Direct mode (plan v0.3 P2): the mapping above is released after the header parse and every row comes
@@ -174,7 +266,8 @@ struct PleTable::Impl {
     PleIo mode = PleIo::Mmap;
     // the table's type: IQ4_NL (90-byte rows, the original release), Q8_0 (170, e.g. magnitudedev's NVFP4 GGUF), or
     // unsloth's separate engram files (2026-11-04: Q5_1 120, BF16 320 - and IQ4_NL / Q8_0 again)
-    enum Kind { kIq4Nl, kQ8_0, kQ5_1, kQ5_0, kBf16 } kind = kIq4Nl;
+    enum Kind { kIq4Nl, kQ8_0, kQ5_1, kQ5_0, kQ4_0, kBf16, kFp8 } kind = kIq4Nl;
+    float fp8_scale = 1.0f;   // (kFp8: the table's one scale, qwen4exp.ple.table_scale)
     int rb = PLE_ROW_BYTES;
     int hd = PLE_HEAD_DIM;   // the row width (Flash-Next 160, Qwen4-35B-A3B 128)
     void dq(const uint8_t* row, float* out160) const {
@@ -182,7 +275,9 @@ struct PleTable::Impl {
         case kQ8_0: q8_0_dequant_row(row, out160, hd); break;
         case kQ5_1: q5_1_dequant_row(row, out160, hd); break;
         case kQ5_0: q5_0_dequant_row(row, out160, hd); break;
+        case kQ4_0: q4_0_dequant_row(row, out160, hd); break;
         case kBf16: bf16_row(row, out160, hd); break;
+        case kFp8: fp8_e4m3_row(row, out160, hd, fp8_scale); break;
         default: iq4nl_dequant_row(row, out160, hd);
         }
     }
@@ -239,9 +334,21 @@ bool PleTable::open(const std::string& gguf_path, std::string& err, const PleIoO
     else if (ty == "Q8_0") { impl_->kind = Impl::kQ8_0; impl_->rb = nb * 34; }
     else if (ty == "Q5_1") { impl_->kind = Impl::kQ5_1; impl_->rb = nb * 24; }
     else if (ty == "Q5_0") { impl_->kind = Impl::kQ5_0; impl_->rb = nb * 22; }   // (ggml-org's Qwen4 Q4_K_M)
+    else if (ty == "Q4_0") { impl_->kind = Impl::kQ4_0; impl_->rb = nb * 18; }   // (soyaakinohara's Qwen4 MXFP4 mix)
     else if (ty == "BF16") { impl_->kind = Impl::kBf16; impl_->rb = io.head_dim * 2; }
+    else if (ty == "F8_E4M3") {   // (tools/q4_nvfp4_convert.py: the codes, and the scale as a key beside them)
+        const strata::MetaValue* sc = impl_->file->get("qwen4exp.ple.table_scale");
+        if (sc == nullptr || !sc->is_num() || !(sc->num() > 0)) {
+            err = "per_layer_token_embd.weight is F8_E4M3 but the file has no qwen4exp.ple.table_scale";
+            close();
+            return false;
+        }
+        impl_->kind = Impl::kFp8;
+        impl_->fp8_scale = (float) sc->num();
+        impl_->rb = io.head_dim;
+    }
     else {
-        err = "per_layer_token_embd.weight is " + ty + ", not IQ4_NL, Q5_0, Q5_1, Q8_0 or BF16";
+        err = "per_layer_token_embd.weight is " + ty + ", not IQ4_NL, Q4_0, Q5_0, Q5_1, Q8_0, BF16 or F8_E4M3";
         close();
         return false;
     }
@@ -286,6 +393,28 @@ bool PleTable::open(const std::string& gguf_path, std::string& err, const PleIoO
         }
         impl_->n_rows = n_rows;
     }
+    if (io.mode == PleIo::Ram) {
+        // (the mapping goes first, as for Direct: a live section on the file serializes unbuffered reads)
+        const uint64_t table_offset = impl_->file->data_start() + t->offset;
+        const uint64_t n_rows = impl_->n_rows;
+        delete impl_->file;
+        impl_->file = nullptr;
+        impl_->data = nullptr;
+        const double t0 = strata::platform::now_us();
+        uint64_t lead = 0;
+        if (!ple_load_resident(gguf_path, table_offset, need, impl_->res, impl_->res_bytes, lead, err)) {
+            err = "loading the table into RAM: " + err;
+            close();
+            return false;
+        }
+        impl_->data = impl_->res + lead;
+        impl_->n_rows = n_rows;
+        if (io.pin != nullptr && io.pin(impl_->res, (size_t) impl_->res_bytes)) {
+            impl_->res_pinned = true;
+            impl_->unpin = io.unpin;
+        }
+        impl_->res_load_s = (strata::platform::now_us() - t0) * 1e-6;
+    }
     impl_->mode = io.mode;
     return true;
 }
@@ -299,6 +428,14 @@ void PleTable::close() {
     delete impl_->file;
     impl_->file = nullptr;
     impl_->data = nullptr;
+    if (impl_->res != nullptr) {
+        if (impl_->res_pinned && impl_->unpin != nullptr) impl_->unpin(impl_->res);
+        strata::platform::DirectFile::free_aligned(impl_->res);
+    }
+    impl_->res = nullptr;
+    impl_->res_bytes = 0;
+    impl_->res_pinned = false;
+    impl_->unpin = nullptr;
     impl_->n_rows = 0;
 }
 
@@ -307,6 +444,10 @@ PleIo PleTable::mode() const { return impl_->mode; }
 uint64_t PleTable::rows() const { return impl_->n_rows; }
 int PleTable::head_dim() const { return impl_->hd; }
 uint64_t PleTable::bytes_read() const { return impl_->bytes_read; }
+uint64_t PleTable::resident_bytes() const { return impl_->res != nullptr ? impl_->res_bytes : 0; }
+bool PleTable::resident_pinned() const { return impl_->res_pinned; }
+double PleTable::resident_load_s() const { return impl_->res_load_s; }
+uint64_t PleTable::table_bytes() const { return impl_->n_rows * (uint64_t) impl_->rb; }
 
 void PleTable::read_row(uint32_t row, float* out160) const {
     if (impl_->mode == PleIo::Direct && impl_->reader.is_open()) {
@@ -338,7 +479,7 @@ bool PleTable::issue(const uint32_t* rows16) {
         return true;
     }
 #if defined(_WIN32)
-    if (impl_->data != nullptr && g_ple_prefetch) {
+    if (impl_->mode == PleIo::Mmap && impl_->data != nullptr && g_ple_prefetch) {
         WIN32_MEMORY_RANGE_ENTRY ranges[PLE_N_HEADS];
         ULONG_PTR n = 0;
         for (int h = 0; h < PLE_N_HEADS; ++h) {
@@ -465,7 +606,7 @@ void PleTable::gather(const uint32_t* rows16, float* out2560) const {
     // and cannot change the answer - a range it does not fetch is simply faulted in by the read that follows -
     // so the only risk is that it does nothing.
 #if defined(_WIN32)
-    if (impl_->data != nullptr && g_ple_prefetch) {
+    if (impl_->mode == PleIo::Mmap && impl_->data != nullptr && g_ple_prefetch) {
         WIN32_MEMORY_RANGE_ENTRY ranges[PLE_N_HEADS];
         ULONG_PTR n = 0;
         for (int h = 0; h < PLE_N_HEADS; ++h) {

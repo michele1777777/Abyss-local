@@ -1270,10 +1270,11 @@ public:
     void verify_rewind_glm(int64_t pos);
     bool glm_mvn(const void* jobs, int n, int T, cudaStream_t s);   // gf::MvJob[n] (STRATA_GLM_MVN_CHECK)
     // qwen4exp's verify-window GEMVs: glm_mvn (each column mv()'s sums: the drafts' tokens equal the token path's)
-    // or gf::mvn (the weights read once for all columns) - STRATA_Q4X_VERIFY_EXACT, on by default on CUDA, off on HIP
-    // (HIP's glm_mvn is a mv() a column: the dense weights read once per column, issue #42)
+    // or gf::mvn (the weights read once for all columns) - STRATA_Q4X_VERIFY_EXACT, on by default on CUDA; on HIP
+    // off for Qwen3.8-Flash-Next (HIP's glm_mvn is a mv() a column: the dense weights read once per column, issue #42),
+    // on for Qwen4 (v1.3.254)
     bool q4x_mvn(const void* jobs, int n, int T, cudaStream_t s);
-    // deepseek4 / deepseek41's verify-window GEMVs: glm_mvn unless STRATA_DS4_VERIFY_EXACT=0 (as q4x_mvn: default on
+    // deepseek4 / deepseek41's verify-window GEMVs: glm_mvn unless STRATA_DS4_VERIFY_EXACT=0 (default on
     // CUDA, off on HIP; STRATA_DETERMINISTIC sets 1) - gf::mvn's one warp a row against the token path's split Q6_K
     // rows made 3-column windows part from the plain answer (V4 0731 at token 16, 2026-11-14)
     bool ds_mvn(const void* jobs, int n, int T, cudaStream_t s);
@@ -1324,6 +1325,11 @@ public:
     // rows' input the trunk's final residual (4 streams) instead of a normed hidden
     void* q4d_ = nullptr;
     bool q4x_mtp_load(const std::string& dir, std::string& err);
+    // Qwen4's MTP block from a GGUF (q4x_drafter.cu): STRATA_Q4X_MTP=1 the model's own blk.<n_layers> (unsloth's UD
+    // files), =<file.gguf> a separate one (ggml-org's mtp-*.gguf)
+    bool q4x_mtp_load_gguf(const std::string& src, std::string& err);
+    bool q4x_mtp_forward_gguf(int64_t p0, int n, const float* Rin, size_t r_stride, const int* tok, bool full,
+                              float* conf_out, int* tok_out, std::string& err);
     bool q4x_mtp_cache(uint16_t** kc, uint16_t** vc, size_t* row_bytes) const;   // (its KV caches: the slots)
     bool q4x_mtp_forward(int64_t p0, int n, const float* Rin, size_t r_stride, const int* tok, bool full, float* conf_out,
                          int* tok_out, std::string& err);
@@ -1531,6 +1537,9 @@ public:
     bool dflash_with_mtp() const { return dfl_ != nullptr && q35_mtp_on(); }
     bool dflash_cjk(int32_t t) const;   // (a piece with kana / CJK ideographs, from the drafter's vocab)
     bool dflash_cut_width() const;   // (the decode cuts the drafts' width by their confidences: Qwen4-35B-A3B's drafter)
+    // STRATA_Q4X_DFLASH_FAST (default 1): with DFlash 2 loaded, qwen4exp's token keeps its early boundary and PLE
+    // prefetch (STRATA_Q4X_EARLY_BOUNDARY / _PLE_SPEC); 0: both off with the drafter, as v1.3.246
+    static bool dfl_fast_on();
     int dflash_max() const;   // (drafts a step at most: the GGUF's block_size - 1, or STRATA_Q35_DFLASH_N)
     bool dspark_draft(int32_t y, int32_t* drafts, float* conf, std::string& err);
     /// Speculative sampling (spec_sampling.hpp; qwen35's NextN drafter on one part): with a request's sampler set,

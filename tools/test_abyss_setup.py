@@ -677,6 +677,65 @@ class DFlashQ4Step(unittest.TestCase):
         self.assertEqual(len(A.DFLASH_Q4_REV), 40)
 
 
+class MtpQ4Step(unittest.TestCase):
+    """mtp_q4_step (Qwen4-35B-A3B's own MTP block): on by default for UD-IQ2_XXS on one NVIDIA GPU, --mtp sets
+    STRATA_Q4X_MTP=1 for UD-Q4_K_XL too and takes DFlash 2 out, --no-mtp / --dflash keep it off; ggml-org's files have
+    no block (a note, nothing set)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.cfg = Path(self.tmp.name) / "abyss-qwen4-35b-test.json"
+        self.cfg.write_text(json.dumps({"env": {"STRATA_LANG": "ja-en", "STRATA_Q4X_DFLASH": "/x/d.gguf"}}),
+                            encoding="utf-8")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_step(self, model="qwen4-35b", quant="UD-Q4_K_XL", backend="cuda", gpus=None, **kw):
+        a = Namespace(mtp=kw.get("mtp", False), no_mtp=kw.get("no_mtp", False), dflash=kw.get("dflash", False), yes=True)
+        on = A.mtp_q4_step(a, self.cfg, model, quant, backend, gpus or [{"index": 0, "vram_gb": 16.0}])
+        return on, json.loads(self.cfg.read_text(encoding="utf-8"))["env"]
+
+    def test_on_by_default_for_iq2_xxs(self):
+        on, env = self.run_step(quant="UD-IQ2_XXS")
+        self.assertTrue(on)
+        self.assertEqual(env["STRATA_Q4X_MTP"], "1")
+        self.assertNotIn("STRATA_Q4X_DFLASH", env)
+
+    def test_iq2_xxs_overrides(self):
+        on, env = self.run_step(quant="UD-IQ2_XXS", no_mtp=True)
+        self.assertFalse(on)
+        self.assertNotIn("STRATA_Q4X_MTP", env)
+        self.run_step(quant="UD-IQ2_XXS")
+        on, env = self.run_step(quant="UD-IQ2_XXS", dflash=True)   # (--dflash: the DFlash step sets it up)
+        self.assertFalse(on)
+        self.assertNotIn("STRATA_Q4X_MTP", env)
+        self.assertFalse(self.run_step(quant="UD-IQ2_XXS", backend="hip")[0])
+        self.assertFalse(self.run_step(quant="UD-IQ2_XXS", gpus=[{"index": 0}, {"index": 1}])[0])
+
+    def test_off_without_the_flag(self):
+        on, env = self.run_step()
+        self.assertFalse(on)
+        self.assertNotIn("STRATA_Q4X_MTP", env)
+        self.assertEqual(env["STRATA_Q4X_DFLASH"], "/x/d.gguf")
+
+    def test_mtp_on_takes_dflash_out_and_stays(self):
+        on, env = self.run_step(mtp=True)
+        self.assertTrue(on)
+        self.assertEqual(env["STRATA_Q4X_MTP"], "1")
+        self.assertNotIn("STRATA_Q4X_DFLASH", env)
+        self.assertEqual(env["STRATA_LANG"], "ja-en")
+        self.assertTrue(self.run_step()[0])   # (a later setup without the flag keeps it)
+        on, env = self.run_step(no_mtp=True)
+        self.assertFalse(on)
+        self.assertNotIn("STRATA_Q4X_MTP", env)
+
+    def test_ggml_files_have_no_block(self):
+        on, env = self.run_step(model="qwen4-35b-ggml", mtp=True)
+        self.assertFalse(on)
+        self.assertNotIn("STRATA_Q4X_MTP", env)
+
+
 class ToolkitSwitch(unittest.TestCase):
     """Setup again after a switch to another ROCm / CUDA toolkit (issue #1: ROCm 7.0 -> 10)."""
 

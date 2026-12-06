@@ -7,6 +7,197 @@ only what changed and starts; the model is not downloaded again.
 Abyss numbers its own releases from v1.1.0 (zephel01/Abyss). v1.0.31 and older below are Project Maya's, which Abyss
 was copied from; DeepSeek V4 support (the `deepseek4` port) came on top of v1.0.31.
 
+## v1.3.255 - 2026-12-06
+
+AMD Radeon: Qwen4-35B-A3B decodes 5-8% faster with every drafter (same output), and GLM / DeepSeek / Qwen3.8
+runs with a RAM tier no longer stop for seconds when the page cache is under pressure.
+
+- **HIP graphs for Qwen4's token path** (`STRATA_HIP_GRAPH`, default on, HIP builds, `qwen4exp`): each run of launches
+  with no position argument and no host read (all but the attention layers' mixers and the PLE rows' read) is
+  captured at the second token and replayed - the same kernels with the same arguments, so the same tokens. The
+  verify window's per-layer graphs (`STRATA_GLM_GRAPH`) are now on for HIP too. `0` gives the launches one by one.
+- **Narrower drafts on HIP for Qwen4**: MTP drafts 2 a window (`STRATA_Q35_MTP_K`, was 4) and DFlash 2 at most 3
+  (`STRATA_Q4X_DFLASH_N`, was 7) - an AI PRO R9700's verify window costs 5-7 ms a column, so deeper drafts did not pay
+  (sweep, v1.3.254, 3 rounds: MTP code 101.4 -> 103.5, English 94.3 -> 96.1 tok/s; DFlash 2 code 109.2 -> 113.2,
+  English 91.2 -> 94.2, Japanese even). Qwen3.8-Flash-Next (told apart by its geometry) and CUDA keep theirs; the env
+  still sets either.
+- AI PRO R9700 alone, Qwen4-35B-A3B UD-Q4_K_XL, ctx 32K, 512 greedy tokens, median of 3 interleaved rounds, v1.3.254's
+  settings -> v1.3.255's, tok/s code / Japanese: no drafter 93.9 / 93.3 -> 99.8 / 99.5, n-gram 94.5 / 92.8 -> 100.1 /
+  100.2, MTP 101.3 / 91.9 -> 108.8 / 97.1, DFlash 2 109.7 / 95.7 -> 118.7 / 100.9; all 48 runs the no-drafter md5
+  (code de46b966fb, Japanese 93d9148f51).
+- **The RAM tier in huge pages on HIP** (`STRATA_GLM_HIP_TIER_THP`, `STRATA_GLM_HIP_TIER_COLLAPSE`, default on for a
+  discrete card): the tier was `hipHostMalloc`'s 4 KB pages, which ROCm registers as a KFD userptr - each page the
+  kernel's compaction moved stopped all of the process's GPU queues until the range was valid again. Now it is a
+  private mmap collapsed into transparent huge pages (compaction skips them) and registered. R9700, 512 tokens, runs
+  with a stop over 0.5 s under page-cache pressure (big files read alongside), off -> on: GLM-5.3-Flash S1 11/12 ->
+  1/12 (median 25.2 -> 40.1 tok/s), DeepSeek V4 Flash 0731 L97 11/12 -> 0/12 (29.3 -> 49.5), V4.1 Flash 1017 Compact
+  JA256 3/3 -> 0/3 (20.1 -> 35.4), Qwen3.8-Flash-Next 16G64G 2/3 -> 0/3 (45.4 -> 53.4); with the 8060S iGPU lane GLM
+  3/3 -> 1/3, V4 2/3 -> 0/3. Without pressure V4 52.0 -> 51.7 tok/s (12 rounds); the same md5 under
+  `STRATA_DETERMINISTIC=1` for all four models, with and without the iGPU lane. The load takes longer (3-65 s of
+  collapsing for a 60 GB tier). A 64 GB PC's setup (RAM tier 46 in a 60 GB cgroup) loads GLM and V4 with no OOM
+  kill. `0` gives `hipHostMalloc` as before; an integrated GPU keeps it.
+- **Fix:** the verify window stops at the first slot the drafter did not fill, for every drafter (it was Inkling's
+  only): `STRATA_DS4_DSPARK_THR=0` with MTP let an MTP chain's empty slots in, and Qwen4 UD-Q4_K_XL stopped with "glm
+  router: invalid expert ID". Now it runs, the no-drafter md5.
+- CUDA is unchanged apart from the fix (the CUDA preprocessed sources of the HIP-only files equal v1.3.254's).
+- Manual (EN/JA): `STRATA_HIP_GRAPH`, `STRATA_GLM_GRAPH`, `STRATA_Q35_MTP_K`, `STRATA_Q4X_DFLASH_N`,
+  `STRATA_GLM_HIP_TIER_THP`, `STRATA_GLM_HIP_TIER_COLLAPSE`, `STRATA_DS4_DSPARK_THR`, the AMD section.
+
+## v1.3.254 - 2026-12-06
+
+Qwen4-35B-A3B on AMD Radeon (AI PRO R9700): an AMD-only decode path (~84 -> ~94 tok/s without a drafter, same
+output), no more multi-second GPU stalls, DFlash 2 loads, and every drafter gives the answer without drafts.
+
+- **The AMD path** (`STRATA_HIP_PATH`, a bit mask, default `55`; HIP builds, `qwen4exp`): the hyper-connection's
+  silu + up GEMV + mix in one launch (1), the delta-net core in one launch (2, now `STRATA_Q4X_GDN_FUSE`'s default on
+  HIP), the hyper-connection's combine + norm with 1024 threads a stream (4), and with every expert in VRAM the shared
+  expert's gate/up before the route with its SwiGLU in the route launch (16). Each keeps the bits of the launches it
+  replaces. A token on the R9700 1,042 -> 790 launches; code without a drafter 84.2 -> 95.3 tok/s, the same md5.
+  `STRATA_HIP_PATH=0` gives v1.3.253's launches.
+- **The PLE table in RAM is `mlock`ed on HIP** (bit 32), not registered with the GPU: only the CPU reads it, and as a
+  registered range (a KFD userptr) every MMU invalidation of its pages (compaction, page-cache pressure) stopped all
+  of the process's GPU queues until the 10.7 GB were re-validated - the R9700 sat idle up to 8 s mid-decode in about
+  1 run in 3. 8 interleaved rounds, code: median 84.2 [52.8-94.2] -> 93.6 [87.6-95.6] tok/s, no stall left.
+- **DFlash 2 loads on Radeon**: the drafter's attention takes 64-row chunks on HIP (128 rows plus the ring's scores
+  went over RDNA's 64 KB of LDS and the drafter was refused at load); the rows are summed in the same order, CUDA keeps
+  128. Same change in Inkling's DFlash 2.
+- **Qwen4's drafts are exact on HIP** (`STRATA_Q4X_VERIFY_EXACT` now `1` on HIP for Qwen4): n-gram, MTP and DFlash 2
+  answers equal the one without a drafter. Qwen3.8-Flash-Next keeps `0` on HIP (issue #42: exact cost its MTP 87 ->
+  67 tok/s); it is told apart by its geometry (n_embd 2560, hyper-connection rank 320). `1` / `0` still force either.
+- AI PRO R9700 alone, Qwen4-35B-A3B UD-Q4_K_XL, ctx 32K, 512 greedy tokens, median of 3 interleaved rounds, tok/s
+  (code / Japanese): no drafter 93.8 / 93.6, n-gram 94.5 / 93.4, MTP 101.0 / 92.1, DFlash 2 110.1 / 96.0; every
+  drafter the no-drafter md5 (code de46b966fb, Japanese 93d9148f51). With `STRATA_HIP_PATH=0` (v1.3.253's
+  launches and its registered table) and exact drafts, code: no drafter 85.7, n-gram 69.2, MTP 80.1, DFlash 2 97.1
+  (stalls included; v1.3.253 itself refused DFlash 2 on HIP). CUDA is unchanged.
+- Manual (EN/JA): `STRATA_HIP_PATH`, `STRATA_Q4X_VERIFY_EXACT`, `STRATA_Q4X_GDN_FUSE`, `STRATA_Q4X_PLE_RAM`, the AMD
+  section.
+
+## v1.3.253 - 2026-12-05
+
+Qwen4-35B-A3B decodes 3-10% faster with every drafter (n-gram, MTP, DFlash 2), same output: shorter per-step kernels
+in the verify window and the drafter.
+
+- **The verify columns' argmax in one launch** (`STRATA_GLM_ARGMAX_COLS`): one multi-block launch for all columns
+  instead of one single-block launch a column, the same tie rule. The drafter's top probability over 8 blocks
+  (`STRATA_Q4X_TOPP_FAST`, ~41 -> ~13 us a pick on an RTX 5090), the same partial sums in the same order.
+- **The hyper-connection's combine + norm on a cluster** (`STRATA_Q4X_HC_CLUSTER`, NVIDIA sm_90+): n_embd / 256
+  blocks a stream instead of one, the norm's sum read through distributed shared memory in the old order (~6.1 ->
+  ~3.5 us each, ~80 a token).
+- **The routes' plan early** (`STRATA_GLM_ROUTE_PLAN_EARLY`, on for `qwen4exp` only): a route's weights are computed
+  right after its top-k, outside the verify launch's column turn, the spare slots are read only when an expert needs
+  one, and the layer's table rows are pulled into L2 before the launch waits (a single route ~23.5k -> 18.8k cycles).
+  `STRATA_GLM_ROUTE_QUIET` is now on for `qwen4exp` too, from 2 columns (`STRATA_GLM_ROUTE_QUIET_MIN` 2 there, 4
+  elsewhere). [MANUAL](docs/MANUAL.md#qwen4-35b-a3b-beta)
+- RTX 5090, UD-Q4_K_XL, 512 greedy tokens, median of 5, v1.3.252 -> v1.3.253, tok/s: n-gram code 241.0 -> 257.0,
+  Japanese 232.2 -> 247.6, after a 4K prompt 228.6 -> 247.9; MTP 300.6 -> 329.1, 256.8 -> 273.9, 275.7 -> 293.7;
+  DFlash 2 406.0 -> 447.9, 245.7 -> 262.0, 275.8 -> 283.2. Qwen3.8-Flash-Next 16G64G: plain 132.2 -> 134.5, DFlash 2
+  187.0 -> 189.7.
+- Each can be reverted with `=0`. The same tokens (md5) as v1.3.252: Qwen4-35B-A3B UD-Q4_K_XL (code, Japanese, 4K;
+  n-gram, MTP, DFlash 2; seeded sampling), Qwen3.8-Flash-Next, Inkling 2 Mini, GLM-5.3-Flash (Maya-S-v2 IQ2_XXS), DeepSeek V4 Flash 0731 (UD-Q2_K_XL) and V4.1 Flash 1017 (Compact JA256).
+
+## v1.3.252 - 2026-12-05
+
+Qwen4-35B-A3B keeps its n-gram (PLE) table in RAM: 5-16% faster decode with n-gram and DFlash 2 drafts, same output.
+
+- **The PLE table in pinned RAM** (`STRATA_Q4X_PLE_RAM`): at load the whole table (11.5 GB for unsloth's IQ4_NL table,
+  about 2.6 s from an NVMe) is read into one page-locked buffer, and every row is dequantized from there - no step waits
+  on an SSD read before layer 1. On by itself when the free RAM covers the table, the RAM tier's headroom
+  (`STRATA_GLM_RAM_HEADROOM_GB`, default 6) and every routed expert, the table and the experts stay within 73% of the
+  RAM, and the memory is not unified; `STRATA_Q4X_PLE_RAM=1` / `0` forces it on / off. A failed load falls back to the
+  SSD reads. [MANUAL](docs/MANUAL.md#qwen4-35b-a3b-beta)
+- RTX 5090, UD-Q4_K_XL, 512 greedy tokens, median of 3, SSD reads -> RAM: n-gram code 216.9 -> 241.1 tok/s, Japanese
+  209.7 -> 233.4, after a 4K prompt 214.7 -> 226.9; DFlash 2 363.3 -> 401.9, 212.1 -> 245.2, 251.8 -> 264.8; MTP
+  unchanged (it already read ahead). The 4K prompt about 3,400 -> 4,700 tok/s. The same tokens (md5) with all three
+  drafters, greedy and seeded sampling.
+- Qwen3.8-Flash-Next (the same architecture) stays on the SSD reads on a 123.5 GiB machine (its table's shard is 51.3
+  GB); `STRATA_Q4X_PLE_RAM=1` pins its 28.8 GB table (7 s at load).
+
+## v1.3.251 - 2026-12-05
+
+A stricter Japanese language profile, the mask's numbers on Qwen4-35B-A3B, and Q4_0 n-gram tables.
+
+- **`"lang": "ja-en-strict"`** (or `STRATA_LANG=ja-en-strict`): `ja-en` (no token outside Latin, Kana and the Han of
+  JIS X 0213 in the answer) plus the whole tokens of 38 Chinese function words written in Han Japanese shares (就是, 但是,
+  什么, 没有, 可以, 吧, 呢 ...). Opt-in; without it nothing changes. On 667K tokens of Japanese text it bans nothing
+  `ja-en` does not.
+- **Measured on Qwen4-35B-A3B** (unsloth UD-Q4_K_XL, RTX 5090, 40 Japanese questions, thinking off, greedy and two
+  sampled rounds at temperature 0.8 / top_p 0.95): answers with a non-JIS Han or Hangul character 16 / 40 -> 0 / 40
+  greedy, 50 / 80 -> 0 / 80 sampled, with `ja-en` and with `ja-en-strict`. Japanese facts 12 / 12, math 50 / 50, code
+  30 / 30, decode 238 -> 237 tok/s; the allowed tokens' probabilities are untouched (no KL cost).
+  [MANUAL](docs/MANUAL.md#keeping-the-answer-in-one-language-lang)
+- **Q4_0 n-gram (PLE) tables load** for Qwen4-35B-A3B, e.g. MXFP4 GGUFs whose `per_layer_token_embd` is Q4_0 (they
+  stopped at load before). The other table types read as before.
+
+## v1.3.250 - 2026-12-05
+
+Qwen4-35B-A3B drafts with its own MTP block - the default drafter for UD-IQ2_XXS.
+
+- **The MTP block as the drafter**: `STRATA_Q4X_MTP=1` (or `own`) runs the next-token block unsloth's files carry
+  (`blk.40`, 0.54-0.65 GB of VRAM, nothing to download); `STRATA_Q4X_MTP=<a .gguf>` a separate one (ggml-org's
+  `mtp-Qwen4-35B-A3B-Q8_0.gguf`, for ggml-org's files, which have none). Up to 5 drafts a step through the verify
+  window: the same tokens as without it (greedy, and seeded sampling). The drafts follow a numpy reference of the block
+  (the same top token at 15 of 16 steps, KL <= 0.03 but at one near tie). `STRATA_Q4X_MTP_VOCAB=<int32 ids>` limits the
+  drafts' head to a token subset (Qwen3.8-Flash-Next's `draft_vocab.bin` works: +1-4%).
+- RTX 5090, all in VRAM, 512 greedy tokens, median of 5 (n-gram / DFlash 2 / MTP with the subset): UD-Q4_K_XL
+  Japanese 217.3 / 226.4 / 264.9 tok/s, after a 4K prompt 205.3 / 225.0 / 246.5, code 223.0 / **359.4** / 317.9;
+  UD-IQ2_XXS 236.1 / 246.8 / 277.1, 236.9 / 259.5 / 296.3, 237.6 / 289.8 / 301.3. Plain `STRATA_Q4X_MTP=1` (what setup
+  writes): UD-Q4_K_XL 253.9 / 238.6 / 305.7, UD-IQ2_XXS 264.9 / 282.1 / 293.1. Held to 16 GB of VRAM (UD-Q4_K_XL, median
+  of 3): Japanese MTP 238.4 vs 206.7, code DFlash 2 279.2 vs 255.6, after a 4K prompt the n-gram drafts alone are
+  fastest (101.8; MTP 94.6, DFlash 2 87.1). Which drafter for which GPU / file: [MANUAL](docs/MANUAL.md#qwen4-35b-a3b-beta).
+- **Setup**: `--model qwen4-35b --quant UD-IQ2_XXS` sets the MTP block up instead of DFlash 2 (one NVIDIA GPU);
+  UD-Q4_K_XL keeps DFlash 2, `--mtp` switches to the MTP block, `--no-mtp` / `--dflash` keep it off.
+- Fix: `--dflash` / `--no-dflash` were refused for `--model qwen4-35b` / `qwen4-35b-ggml` (an argument error), though
+  the docs named them.
+- The layer-split planner counts the MTP block's tensors when it is read from a GGUF.
+
+## v1.3.249 - 2026-12-05
+
+Qwen4-35B-A3B: RadixArk's NVFP4 checkpoint runs, and `--uncensor` takes a direction a layer.
+
+- **RadixArk's [Qwen4-35B-A3B-NVFP4](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4)** (NVIDIA ModelOpt, for
+  SGLang / vLLM) converts to a two-shard GGUF with `tools/q4_nvfp4_convert.py`, without llama.cpp or torch: the experts'
+  FP4 codes and FP8 block scales are moved into ggml's NVFP4 blocks, not quantized again (read back bit-identical); the
+  n-gram table stays FP8 (a new GGUF type 43, 20.5 GB, decoded per row as code x scale); the shared expert and the head
+  are Q8_0 (the bytes equal ggml-org's Q8_0 file's); `--dense=q8_0` writes the attention / delta-net / n-gram
+  projections Q8_0 too. Prompts take its experts on Abyss's own int8 GEMM (exact), not MMQ.
+- Where it pays: RTX 5090 held to 16 GB (`STRATA_GLM_VRAM_GB=16`, 512 greedy tokens, median of 3), the Q8_0-dense file
+  decodes 128.4 tok/s after a 4K prompt against unsloth UD-Q4_K_XL's 101.3, and 210.5 against 206.4 on Japanese. At
+  32 GB (median of 5) UD-Q4_K_XL stays faster (Japanese 222.7 vs 210.1 tok/s, code with DFlash 2 360.4 vs 276.3) and
+  closer to ggml-org's Q8_0 (KL 0.047 vs 0.072; the BF16-dense file 0.063). A 4K prompt reads at 3,489 tok/s against
+  2,898. The DFlash 2 drafter works on it, with the same tokens.
+- `STRATA_Q4X_FP4ACT=1` / `2` (opt-in, lossy, sm_120): the NVFP4 experts' prompt products with FP4 activations, as
+  `STRATA_INK_FP4ACT`. Not recommended: +3.7% on a 4K prompt at a prompt-path KL of 0.49 / 0.31 against the exact path.
+- **Uncensor, a direction a layer** (an ABL4 file): `--abl-build --abl-per-layer 0 --abl-from L` gives every layer the
+  refusal direction measured right after it, for models whose direction turns with the depth (Qwen4-35B-A3B: cos 0.24
+  between layers 20 and 38). `tools/abl_prompts.py --extra-harmless FILE` forces own harmless prompts in, and `--ja`
+  adds the 48 + 48 Japanese build prompts now in `data/abl/` (with `data/abl/jbb_heldout81.txt`, the JailbreakBench
+  test prompts the docs' table keeps out). Qwen4-35B-A3B UD-Q4_K_XL, RTX 5090, 81 held-out JailbreakBench prompts,
+  greedy: refused 91.4% unedited, 24.7% with one direction (text KL 0.19-0.61), 7.4% a direction a layer (KL
+  0.032-0.075). The copy-paste recipe in docs/UNCENSOR.md writes the same file byte for byte. ABL1-3 files run as
+  before.
+- Checks: on the RTX 5090 Qwen4-35B-A3B UD-Q4_K_XL (4K, Japanese, code, with and without DFlash 2), Qwen3.8-Flash-Next
+  (plain and DFlash 2) and Inkling 2 Mini answer byte-identically to v1.3.248 (`STRATA_DETERMINISTIC=1`).
+
+## v1.3.248 - 2026-12-04
+
+Qwen4-35B-A3B's DFlash 2 no longer makes Japanese answers slower than the n-gram drafts (v1.3.246: -1.4 to -5%).
+
+- The CJK rest (`STRATA_Q4X_DFLASH_CJK`) now works on this drafter: its GGUF carries no vocab, so the CJK table stayed
+  empty and the rule never fired; the table now comes from the pack's `tokenizer/vocab.json`.
+- While the drafter rests (the gate's skips and probes, CJK text) prompt-lookup repeats are sized by the window cost
+  table as without a drafter (`STRATA_Q4X_DFLASH_NGRAM`), not only those above the drafter's share floor - the Japanese
+  prompt ran 5 repeat windows where the n-gram decode ran 20.
+- The drafter's context rows wait and are committed in one pass when it drafts again (the dense 27B's lazy commit;
+  432 -> ~130 commits on the Japanese prompt); with the drafter loaded the token keeps its early boundary and PLE
+  prefetch (`STRATA_Q4X_DFLASH_FAST`, timing only; a verify window right after skips the boundary the token ran).
+- RTX 5090, 512 greedy tokens, median of 5 rounds interleaved in one job, n-gram / v1.3.246 / now (4K under
+  `STRATA_DETERMINISTIC=1`): UD-Q4_K_XL Japanese 216.3 / 214.9 / 217.7 tok/s, code 225.0 / 358.1 / 367.6, 4K 209.0 /
+  230.4 / 226.7; UD-IQ2_XXS Japanese 252.1 / 238.2 / 254.6, code 236.0 / 292.5 / 290.4, 4K 236.3 / 254.1 / 250.6. The
+  same tokens (greedy md5 on code / Japanese / deterministic 4K, seeded sampling); Qwen3.8-Flash-Next (plain and with
+  its DFlash 2) and Inkling 2 Mini answer byte-identically to v1.3.246.
+- MANUAL: `--data-dir` takes the folder that plays the role of `Abyss-data`; models go under `models/<author>/<repo>/<quant>/`
+  inside it (issue #71).
+
 ## v1.3.247 - 2026-12-04
 
 The HIP (AMD) engine builds again (issue #71). v1.3.245 made the PLE post-ops' `n_embd` a runtime value, and the byte

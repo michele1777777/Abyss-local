@@ -49,6 +49,12 @@ namespace glmfast {
 // unified memory: MemAvailable less the headroom (glm_memory.hpp's uma_budget), bytes, now - what an integrated
 // device's pool can grow to (glm_fast_path.cu; the prompt path's estimate of the pool to come reads it too)
 size_t uma_room_now();
+// the RAM free now (MemAvailable; Windows: the smaller of the free RAM and commit), the machine's RAM (MemTotal, Linux;
+// 0 when unknown) and the headroom the RAM tier leaves (STRATA_GLM_RAM_HEADROOM_GB), bytes / GB - glm_fast_path.cu's,
+// for the q4x PLE table's RAM rule (qwen35_fast_path.cu q4x_ple_setup)
+int64_t ram_avail_bytes();
+int64_t ram_total_bytes();
+double ram_tier_headroom_gb(bool unified);
 inline bool cuda_ok(cudaError_t e, const char* what, std::string& err) {
     if (e == cudaSuccess) return true;
     err = std::string(what) + ": " + cudaGetErrorString(e);
@@ -1004,6 +1010,7 @@ struct Glm5Model::FastState {
     // (abl_full, --abl-build's): [attention, the whole FFN] and abl_emb on the embedding (every residual write)
     float* abl_q = nullptr;
     uint64_t abl_revision = 0;  // the verify graphs capture the projection arguments by value
+    size_t abl_qcap = 0;        // abl_q's floats
     size_t abl_qstride = 0;     // ABL4 (a direction a layer): the floats from one slot's Q to the next (slot 0 the
                                 // embedding's, slot l + 1 layer l's writes); 0: one Q for every write
     int abl_r = 0;
@@ -1027,6 +1034,16 @@ struct Glm5Model::FastState {
     const unsigned int* hc_cpu_seq = nullptr;
     const void* hc_cpu_ans = nullptr;
     glmfast::LayerGraphs kda_graphs;
+#if defined(STRATA_USE_HIP)
+    // qwen4exp's token path as graphs (STRATA_HIP_GRAPH, fast_q4x_layers): a run of layers without a position argument
+    // (the delta-net layers between two attention layers) one graph, keyed by its first layer; the key's signature (the
+    // routes' by-value plans, state_) changing captures it again
+    std::vector<cudaGraphExec_t> hg_exec;
+    std::vector<uint64_t> hg_sig;
+    std::vector<int> hg_end;
+    std::vector<uint8_t> hg_n;
+    unsigned long long hg_caps = 0, hg_reps = 0, hg_recap = 0, hg_fail = 0;
+#endif
     std::vector<cudaEvent_t> pev;
     std::vector<const char*> pname;
     size_t pn = 0;

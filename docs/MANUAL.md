@@ -474,7 +474,7 @@ so it can be run again at any time:
 | `--quant UD-IQ3_XXS` | another quant of unsloth/DeepSeek-V4-Flash-0731-GGUF (default `UD-Q2_K_XL`, the tested one) |
 | `--name NAME` | the model's name in `abyss-<name>.json` (default `dsv4-<quant>`, e.g. `dsv4-q2_k_xl`) |
 | `--context N`, `--port N` | the context (default 65536) and the port (default 8082) |
-| `--data-dir DIR`, `--tools-dir DIR` | other places for Abyss-data and Abyss-tools |
+| `--data-dir DIR`, `--tools-dir DIR` | other places for Abyss-data and Abyss-tools: `DIR` is the folder that plays the role of `Abyss-data` (not the model folder); models go under `DIR/models/<author>/<repo>/<quant>/` |
 | `--gpu N`, `--arch A` | the GPU, the CUDA architecture to compile for |
 | `--nvcc PATH` | the CUDA compiler to build with (a CUDA 12 one for a V100) |
 | `--gpus 0,1`, `--gpus all` | split the layers across several GPUs (see "Several GPUs"); builds for every GPU's architecture |
@@ -758,6 +758,7 @@ bit-identical to before.
 | Profile | The answer may use |
 |---|---|
 | `ja-en` | Latin, Kana, the Han characters of JIS X 0213 (Japanese kanji), Greek letters |
+| `ja-en-strict` | `ja-en`, minus the whole tokens of 38 Chinese function words written in kanji Japanese shares (就是, 但是, 什么, 没有, 可以, 吧, 呢 ...: `ZH_WORDS` in `tools/token_classes.py`) |
 | `zh-en` | Latin, every Han character, Greek letters (no Kana, no Hangul) |
 | `ko-en` | Latin, Hangul, Greek letters (no Han, no Kana) |
 | `en` | Latin and Greek letters only |
@@ -780,7 +781,16 @@ Digits, punctuation, symbols, spaces, emoji and code are allowed in every profil
 - **How it is measured:** on 1.3 MB of correct Japanese text on disk, `ja-en` needed a banned token 2 times in 200K
   tokens (two kaomoji with a Cyrillic / Arabic letter); Japanese words such as 両性具有 are not affected, because no
   Han character in JIS X 0213 is banned. The per-tokenizer class tables are in `data/token_classes/`, made by
-  `tools/token_classes.py` (which also measures a profile on your own text: `side-effects`).
+  `tools/token_classes.py` (which also measures a profile on your own text: `side-effects`). `ja-en-strict` adds no
+  hit there (on 667K tokens of Japanese text with the Qwen vocabulary: 15 for both, all quoted Chinese or kaomoji).
+- **Measured on Qwen4-35B-A3B** (unsloth UD-Q4_K_XL, RTX 5090, the 40 Japanese questions of `bench/tokenban`, thinking
+  off, 640 tokens, greedy and two sampled rounds at temperature 0.8 / top_p 0.95): answers with a non-JIS Han or Hangul
+  character, off 16 / 40 greedy and 50 / 80 sampled; `ja-en` 0 / 40 and 0 / 80 (one Chinese function word left in one
+  answer); `ja-en-strict` 0 / 40 and 0 / 80. Japanese facts 12 / 12, math 50 / 50, code 30 / 30 and decode speed
+  (238 -> 237 tok/s) unchanged; the probabilities of the tokens it allows are not changed (no KL cost on the 4
+  KL texts). Two limits: a character the tokenizer writes as two byte pieces can still appear (嗳 in
+  嗳気: 1 answer in 40-80 on some files), and a Chinese word the tokenizer splits into shared characters is not banned.
+  Some public GGUFs edit the output layer for the same purpose; a profile leaves the weights as they are.
 
 ### Abyss Terminal (`./abyss.sh --terminal`)
 
@@ -982,6 +992,16 @@ the Ryzen AI Max's Radeon 8060S (gfx1151).
   the prompts by a third ([docs/amd](amd/README.md#3-environment-variables)).
 - **A discrete Radeon on a Ryzen AI Max:** the iGPU computes the RAM-tier experts as it does beside an NVIDIA card
   (+12-46% decode on the R9700); the config's `"gpu_pci"` keeps the right card when HIP numbers the GPUs otherwise.
+- **Qwen4-35B-A3B on an R9700** (v1.3.254): the decode takes an AMD-only path (`STRATA_HIP_PATH`, fewer and wider
+  launches, the same tokens; ~84 -> ~94 tok/s without a drafter), the n-gram table in RAM is `mlock`ed instead of
+  GPU-registered (registered, the GPU stalled for seconds in about 1 run in 3), DFlash 2's drafter loads (64-row
+  attention chunks fit RDNA's 64 KB of LDS), and every drafter gives the answer without drafts
+  (`STRATA_Q4X_VERIFY_EXACT` on for Qwen4; Qwen3.8-Flash-Next keeps it off on HIP).
+- **v1.3.255:** Qwen4-35B-A3B's token path runs as HIP graphs (`STRATA_HIP_GRAPH`, and the verify window's
+  `STRATA_GLM_GRAPH` now on for HIP too), MTP drafts 2 and DFlash 2 at most 3 a step on HIP (`STRATA_Q35_MTP_K`,
+  `STRATA_Q4X_DFLASH_N`): +5-8% with every drafter, the same tokens. The RAM tier of GLM / DeepSeek / Qwen3.8 is in
+  huge pages registered with the GPU (`STRATA_GLM_HIP_TIER_THP` / `_COLLAPSE`): the multi-second decode stops under
+  page-cache pressure are gone; the load takes longer (3-65 s of collapsing for a 60 GB tier).
 - **What is faster:** the indexer's scores and the prompt attention use RDNA's WMMA (gfx11 / gfx12).
   `STRATA_DS4_IDX=1` keeps the older indexer kernels, and `STRATA_DS4_ATTN=1` the older attention.
 - **Limits:** mixing it with NVIDIA in one process (CUDA and HIP together) is not supported.
@@ -1135,19 +1155,43 @@ GGUFs that load, the pack command (`tools/iq_pack.py --fast`), the drafter, a co
 
 From this release the engine runs Qwen/Qwen4-35B-A3B (Apache-2.0), Qwen3.8-Flash-Next's architecture (`qwen4exp`) at a
 smaller size: 40 layers (30 delta-net, 10 QSA attention), 256 experts (8 a token), hyper-connections, and an n-gram
-embedding (PLE) on layer 1 whose 160M-row table is 11.5 GB at IQ4_NL. Text only; the MTP block in the files is not
-run yet (n-gram drafts).
+embedding (PLE) on layer 1 whose 160M-row table is 11.5 GB at IQ4_NL. Text only. The MTP block in unsloth's files can
+draft (`STRATA_Q4X_MTP=1`, v1.3.250; setup's default for UD-IQ2_XXS, below); without a drafter the decode drafts from
+n-grams.
 
-- **The n-gram table stays out of VRAM.** Its rows are read from the SSD (direct reads and a row cache), 16 rows a token.
-  Keep it on an NVMe. VRAM holds the rest: ~25 GB for UD-Q4_K_XL, ~23 GB for Q4_K_M, ~12 GB for UD-IQ2_XXS (4K
+- **The n-gram table stays out of VRAM.** From v1.3.252 it is read into pinned RAM at load where the RAM allows (below);
+  otherwise its rows are read from the SSD (direct reads and a row cache), 16 rows a token - keep it on an NVMe. VRAM holds the rest: ~25 GB for UD-Q4_K_XL, ~23 GB for Q4_K_M, ~12 GB for UD-IQ2_XXS (4K
   context). On a smaller GPU the experts that do not fit stay in RAM (not measured yet).
 - **unsloth** (`--model qwen4-35b`): a quant is two shards, and shard 2 holds only the table, the same bytes as the
   repo's `engram/Qwen4-35B-A3B-engram-IQ4_NL.gguf_file`. Setup downloads shard 1 and that one table file (shared by
   every quant), not shard 2. `tools/iq_pack.py` finds the table beside shard 1, or in `../engram/`, and records it in
   the pack's `ple_table.txt`. A pack made from both shards works too.
 - **ggml-org** (`--model qwen4-35b-ggml`): one file a quant with the table inside (Q5_0 at Q4_K_M, Q8_0 at Q8_0).
+  The table may be IQ4_NL, Q4_0, Q5_0, Q5_1, Q8_0, BF16 or FP8 (Q4_0 from v1.3.251, e.g. an MXFP4 GGUF with a Q4_0 table).
 - Sampling from the model card: temperature 1.0, top_p 0.95, top_k 20. The chat template's reasoning effort
   (`xhigh` / `high` / `low` / `off`) is passed through.
+
+**The table in RAM** (v1.3.252, `STRATA_Q4X_PLE_RAM`): at load the whole table is read into one page-locked RAM buffer
+(11.5 GB for unsloth's IQ4_NL table, about 2.6 s from an NVMe), and every token's, verify window's and prompt chunk's
+rows are dequantized from there, so no step waits on an SSD read before layer 1. The same bytes and the same
+dequantization: the same tokens. It is on by itself when all of these hold, checked at load before the RAM tier is
+sized: the free RAM (MemAvailable) covers the table's file, the RAM tier's headroom (`STRATA_GLM_RAM_HEADROOM_GB`,
+default 6) and every routed expert of the model (the most the RAM tier could want); the table's file and those experts
+stay within 73% of the machine's RAM; and the GPU is not on unified memory. `STRATA_Q4X_PLE_RAM=1` forces it on, `0`
+off (the SSD reads, as before). The log's `PLE table ... in RAM` / `(direct reads; RAM: ...)` line says which and why.
+If the load fails, the engine falls back to the SSD reads.
+
+Measured on an RTX 5090 (UD-Q4_K_XL, all in VRAM, 512 greedy tokens, decode, median of 3; SSD reads against the
+table in RAM; the same tokens, md5, in every pair; the tables above and below were measured with the SSD reads):
+
+| prompt | n-gram tok/s | DFlash 2 tok/s | MTP tok/s |
+| --- | ---: | ---: | ---: |
+| code | 216.9 -> **241.1** (+11.2%) | 363.3 -> **401.9** (+10.6%) | 305.7 -> 305.1 |
+| Japanese | 209.7 -> **233.4** (+11.3%) | 212.1 -> **245.2** (+15.6%) | 253.4 -> 257.8 |
+| after a 4K prompt | 214.7 -> **226.9** (+5.7%) | 251.8 -> **264.8** (+5.2%) | 271.0 -> 270.7 |
+
+The 4K prompt itself: about 3,400 -> 4,700 tok/s. The MTP drafter already hid the reads (its next token is known a
+draft step ahead), so it gains nothing.
 
 Measured on an RTX 5090 (all in VRAM, a 4K prompt then 512 greedy tokens, decode, median of 3 runs):
 
@@ -1187,6 +1231,74 @@ CPU-lane timing makes even two n-gram runs part there), and seeded sampling too 
 221.6 -> 260.0 tok/s). `STRATA_Q4X_DFLASH_CJK` (0.33): the drafter rests while more than this share of the last 16
 tokens are kana / CJK (0: never).  One GPU only.
 
+v1.3.248: Japanese no longer loses against the n-gram drafts. Before, the CJK rest above never took effect on
+this drafter (its GGUF carries no vocab, so the CJK table stayed empty; now it comes from the pack's
+`tokenizer/vocab.json`), and while the drafter rested only prompt-lookup repeats that met its share floor ran - 5
+windows on the Japanese prompt where the n-gram decode ran 20. Now the repeats go by the window cost table while it
+rests (`STRATA_Q4X_DFLASH_NGRAM`, default 1), the drafter's context rows wait and are committed in one pass when it
+drafts again, and the token keeps its early boundary and PLE prefetch with the drafter loaded (`STRATA_Q4X_DFLASH_FAST`,
+default 1). RTX 5090, 512 greedy tokens, median of 5 rounds interleaved in one job (n-gram / v1.3.246 / now; the 4K
+prompt under `STRATA_DETERMINISTIC=1` so every run writes the same answer): UD-Q4_K_XL Japanese 216.3 / 214.9 / 217.7
+tok/s, code 225.0 / 358.1 / 367.6, 4K 209.0 / 230.4 / 226.7; UD-IQ2_XXS Japanese 252.1 / 238.2 / 254.6, code 236.0 /
+292.5 / 290.4, 4K 236.3 / 254.1 / 250.6. The same tokens in all three (md5).
+
+**The MTP block as the drafter** (v1.3.250): the model's own next-token block (`blk.40`: the token's embedding and the
+final residual into `eh_proj`, one gated-attention + MoE layer with its hyper-connections, the final mixer, the trunk's
+head) drafts up to 5 tokens a step, each step from the one before; the target checks them in one window and keeps its
+own tokens. `STRATA_Q4X_MTP` takes:
+
+- `1` (or `own`): the block in the model's GGUF - unsloth's UD files carry it (UD-Q4_K_XL Q5_K 0.65 GB, UD-IQ2_XXS Q4_K
+  0.54 GB in VRAM), nothing to download. Setup writes it for UD-IQ2_XXS on one NVIDIA GPU (and leaves DFlash 2 out:
+  the engine runs one drafter); `./setup-deepseek.sh --model qwen4-35b --mtp` writes it for UD-Q4_K_XL too, `--no-mtp`
+  or `--dflash` keep it off (DFlash 2 where it fits).
+- `<a .gguf file>`: a separate MTP GGUF, e.g. ggml-org's `mtp-Qwen4-35B-A3B-Q8_0.gguf` (0.96 GB in VRAM) for ggml-org's
+  model files, which have no block: `hf download ggml-org/Qwen4-35B-A3B-GGUF mtp-Qwen4-35B-A3B-Q8_0.gguf --local-dir
+  ../Abyss-data/models/ggml-org/Qwen4-35B-A3B-GGUF`, then `STRATA_Q4X_MTP=<that file>`. It drafts as the in-file block
+  does (UD-IQ2_XXS code 295 against 289 tok/s, one run each).
+- `<a directory>`: Qwen3.8-Flash-Next's runtime files, as before.
+
+`STRATA_Q4X_MTP_VOCAB=<int32 token ids>` (optional) computes the drafts' logits over those rows of the head only (a
+token outside can never be drafted; the verify window still decides every token): the head's 248K rows are ~0.26 ms of a
+0.7-1.2 ms draft (RTX 5090). Qwen3.8-Flash-Next's `draft_vocab.bin` (106K ids, the same tokenizer) works. The block's attention
+reads every cached position (dense: the checkpoint's QSA indexer is not used).
+
+Measured on an RTX 5090 (512 greedy tokens, decode, median of 5 rounds interleaved in one job; the 4K prompt under
+`STRATA_DETERMINISTIC=1`; the same tokens in every column, md5). MTP+v = with Qwen3.8-Flash-Next's `draft_vocab.bin`:
+
+| file | prompt | n-gram | DFlash 2 | MTP | MTP+v | MTP+v, `STRATA_DS4_DSPARK_K=2` |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| UD-Q4_K_XL | Japanese | 217.3 | 226.4 | 253.9 | 264.3 | **264.9** |
+| UD-Q4_K_XL | code | 223.0 | **359.4** | 305.7 | 307.9 | 317.9 |
+| UD-Q4_K_XL | after a 4K prompt | 205.3 | 225.0 | 238.6 | 245.3 | **246.5** |
+| UD-IQ2_XXS | Japanese | 236.1 | 246.8 | 264.9 | 274.2 | **277.1** |
+| UD-IQ2_XXS | code | 237.6 | 289.8 | 293.1 | **301.3** | 295.5 |
+| UD-IQ2_XXS | after a 4K prompt | 236.9 | 259.5 | 282.1 | 289.8 | **296.3** |
+| UD-Q4_K_XL, `STRATA_GLM_VRAM_GB=16` (median of 3) | Japanese | 204.6 | 206.7 | 216.3 | 236.0 | **238.4** |
+| the same | code | 189.8 | **279.2** | 248.4 | 255.6 | 254.4 |
+| the same | after a 4K prompt | **101.8** | 87.1 | 93.7 | 92.0 | 94.6 |
+
+**Which drafter** (RTX 5090, all in VRAM unless held, 512 greedy tokens, decode, median of 5 rounds - the table above;
+the 16 GB rows median of 3):
+
+| GPU / file | Japanese | long documents (after a 4K prompt) | code | setup writes |
+| --- | --- | --- | --- | --- |
+| 32 GB GPU + UD-Q4_K_XL | MTP (264.9 against DFlash 2's 226.4) | MTP (246.5 against 225.0) | DFlash 2 (359.4 against 317.9) | DFlash 2 (`--mtp`: MTP) |
+| UD-IQ2_XXS (16 GB GPU) | MTP (277.1 against 246.8) | MTP (296.3 against 259.5) | MTP (301.3 against 289.8) | MTP |
+| UD-Q4_K_XL held to 16 GB of VRAM | MTP (238.4 against 206.7) | n-gram alone (101.8; MTP 94.6, DFlash 2 87.1) | DFlash 2 (279.2 against 255.6) | - (not set up there: DFlash 2 / MTP by flag) |
+
+The MTP numbers in this table are its best setting (with `STRATA_Q4X_MTP_VOCAB` = Qwen3.8-Flash-Next's
+`draft_vocab.bin`, and `STRATA_DS4_DSPARK_K=2` where that was faster). Setup writes plain `STRATA_Q4X_MTP=1` (no subset
+file ships with Qwen4): UD-Q4_K_XL 253.9 / 238.6 / 305.7 tok/s (Japanese / 4K / code), UD-IQ2_XXS 264.9 / 282.1 /
+293.1 - still ahead of DFlash 2 except UD-Q4_K_XL code. The MTP block takes +0.56-0.66 GB of VRAM.
+
+The MTP block's drafts are accepted 80-90% on all three prompts and both files (DFlash 2: 79% on code, 51-62% on
+Japanese / the 4K prompt, and less on the 2-bit file, which it was not trained on); a DFlash 2 step keeps more drafts on
+code (2.4 against 1.3 on UD-Q4_K_XL), which is where it stays ahead. With the experts partly in RAM (16 GB) the 4K
+prompt's windows cost more than they give back with either drafter. Seeded sampling keeps its tokens too (code, T 1.0 /
+top_p 0.95 / top_k 20: 216.9 -> 268.0 tok/s, 281.0 with the subset). The drafts follow a numpy reference of the block
+(the HF formula, `ref/qwen4.py`'s pieces): the same top token at 15 of 16 draft steps, KL 0.0001-0.03 (one 0.33 at a
+near tie). The VRAM it takes (measured peak): +660 MiB (UD-Q4_K_XL), +558 MiB (UD-IQ2_XXS), +170 MiB more with the subset; one GPU, the model's last part.
+
 Checked against a numpy reference of the model (`ref/qwen4.py`) on UD-Q4_K_XL: layer by layer the two agree to 1-2%.
 Where they part, the cause is an expert choice: two experts near rank 8 with router scores within ~0.01 of each other.
 English and Japanese chat answers are right on all three files.
@@ -1196,6 +1308,53 @@ English and Japanese chat answers are right on all three files.
 ./setup-deepseek.sh --model qwen4-35b --quant UD-IQ2_XXS --download-model    # UD-IQ2_XXS (11.9 GB) + the table
 ./setup-deepseek.sh --model qwen4-35b-ggml --download-model                  # ggml-org Q4_K_M (36.0 GB)
 ```
+
+**RadixArk's NVFP4 checkpoint** (v1.3.249): [RadixArk/Qwen4-35B-A3B-NVFP4](https://huggingface.co/RadixArk/Qwen4-35B-A3B-NVFP4)
+(NVIDIA ModelOpt: routed experts NVFP4, the n-gram table FP8, the rest BF16; safetensors for SGLang / vLLM) becomes a
+two-shard GGUF with `tools/q4_nvfp4_convert.py`, without llama.cpp or torch and without quantizing the experts again:
+their FP4 codes and FP8 block scales are moved into ggml's NVFP4 blocks (read back, they equal the checkpoint's bit for
+bit), and the table stays FP8 (20.5 GB on the SSD; a row read is still one 4 KiB page, as at IQ4_NL). The shared expert
+and the output head are written Q8_0 (the engine's kernels there take quantized weights; the bytes equal ggml-org's Q8_0
+file's); `--dense=q8_0` also writes the attention, delta-net and n-gram projections Q8_0 (ggml-org's Q8_0 types). The
+keys and the tokenizer come from ggml-org's Q8_0 GGUF (`--meta`). The vision tower and the MTP block are not written.
+
+```sh
+hf download RadixArk/Qwen4-35B-A3B-NVFP4 --revision 7d83fac3c8f038eebf69d6373e332853fb5001a7 \
+  --local-dir ../Abyss-data/models/RadixArk/Qwen4-35B-A3B-NVFP4                    # 46.9 GB, 11 safetensors files
+./setup-deepseek.sh --model qwen4-35b-ggml --quant Q8_0 --download-model          # the --meta file (59.4 GB)
+.venv/bin/python tools/q4_nvfp4_convert.py ../Abyss-data/models/RadixArk/Qwen4-35B-A3B-NVFP4 \
+  ../Abyss-data/models/RadixArk/Qwen4-35B-A3B-NVFP4-GGUF-q8dense --dense=q8_0 \
+  --meta=../Abyss-data/models/ggml-org/Qwen4-35B-A3B-GGUF/Qwen4-35B-A3B-Q8_0.gguf     # 22.0 GB + the 20.5 GB table
+.venv/bin/python tools/iq_pack.py --fast \
+  --gguf ../Abyss-data/models/RadixArk/Qwen4-35B-A3B-NVFP4-GGUF-q8dense/Qwen4-35B-A3B-NVFP4-00001-of-00002.gguf \
+  --out ../Abyss-data/models/RadixArk/Qwen4-35B-A3B-NVFP4-GGUF-q8dense/pack-fast
+```
+
+Leave out `--dense=q8_0` for the BF16 dense layers (23.2 GB + the table; 3.80 GB of dense weights in VRAM against
+2.27 GB). Run the pack as any other (`--glm-pack`; the DFlash 2 drafter works with it, `STRATA_Q4X_DFLASH`). Prompts
+take the experts on Abyss's own int8 GEMM (exact, as decode), not MMQ.
+
+**Where it pays: a 16 GB GPU, not a 32 GB one.** RTX 5090, iGPU off, 512 greedy tokens, decode tok/s, n-gram drafts /
+DFlash 2, the three files interleaved in one job (the 4K prompt under `STRATA_DETERMINISTIC=1`):
+
+| file | Japanese | code | after a 4K prompt | 4K prompt tok/s | KL vs Q8_0 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| *32 GB (median of 5)* | | | | | |
+| unsloth UD-Q4_K_XL | **222.7 / 232.9** | **228.8 / 360.4** | **210.6 / 222.1** | 2,898 | **0.047** |
+| NVFP4, BF16 dense | 179.1 / 182.1 | 176.3 / 245.2 | 182.7 / 230.4 | 3,452 | 0.063 |
+| NVFP4, `--dense=q8_0` | 210.1 / 209.1 | 209.0 / 276.3 | 203.8 / 242.8 | **3,489** | 0.072 |
+| *held to 16 GB, `STRATA_GLM_VRAM_GB=16` (median of 3)* | | | | | |
+| unsloth UD-Q4_K_XL | 206.4 / 210.2 | 192.3 / **273.9** | 101.3 / 87.0 | | |
+| NVFP4, BF16 dense | 177.4 / 179.4 | 176.8 / 232.9 | 103.7 / 96.1 | | |
+| NVFP4, `--dense=q8_0` | **210.5 / 211.7** | **209.2** / 266.6 | **128.4 / 109.5** | | |
+
+KL: against ggml-org's Q8_0 (llama.cpp's dump), English / Japanese / code / Markdown texts of 512 tokens each, the
+mean of the four; the same top token 92.9% / 90.7% / 90.4%. On a 32 GB card UD-Q4_K_XL is both faster and closer to
+Q8_0: keep it there. The NVFP4 experts are smaller (1.69 MB each), so more of them fit in 16 GB: after a 4K prompt the
+Q8_0-dense file decodes 128.4 against 101.3 tok/s (+27%). The DFlash 2 drafter keeps fewer drafts on the NVFP4 files
+(2.6 tokens a step on code against UD-Q4_K_XL's 4.0). For context, SGLang on the same 5090 with the same checkpoint
+and prompts decodes 184-187 tok/s without a drafter (median of 5), about the BF16-dense file's speed here. With and
+without the drafter the tokens are the same (md5).
 
 ## Ornith-1.5-122B
 
@@ -2121,7 +2280,7 @@ the windows, the drafts and the acceptance, and the tokens a step.
 | --- | --- | --- |
 | `STRATA_DS4_DSPARK` | auto | `<the drafter GGUF>`: load DeepSeek's DSpark drafter and decode with it; `0`: never. Unset (v1.3.145): the file beside the models is loaded when the expert pool still holds every expert after it (a ~48 GB+ card; not on a 32 GB card + RAM tier, where the n-gram windows are faster), not under `STRATA_DETERMINISTIC` or with unified memory |
 | `STRATA_DS4_DSPARK_TIER_CAP` | off | `1`: with the drafter, the RAM tier keeps the size it has without it (v1.3.43-v1.3.144; the drafter's ~6.5 GB of displaced experts are read from the SSD). Off: the general RAM limits size the tier |
-| `STRATA_DS4_DSPARK_THR` | 0.6 | the confidence a draft needs; the window stops at the first one below (swe-bench: 0.7 61.3, 0.8 59.8 tok/s against 0.6's 61.9; ds4 uses 0.7) |
+| `STRATA_DS4_DSPARK_THR` | 0.6 | the confidence a draft needs; the window stops at the first one below (swe-bench: 0.7 61.3, 0.8 59.8 tok/s against 0.6's 61.9; ds4 uses 0.7). From v1.3.255 the window also stops at the first slot the drafter did not fill, so `0` no longer lets an MTP chain's empty slots in (Qwen4 UD-Q4_K_XL stopped with "glm router: invalid expert ID") |
 | `STRATA_DS4_DSPARK_K` | 5 | drafts a window at most (1-5) |
 | `STRATA_SPEC_SAMPLING` | off | (qwen35 / qwen35moe NextN drafter: Qwen3.8-27B, the 9B models, Ornith) speculative sampling for sampled requests: the drafter samples its drafts and the window keeps each with probability min(1, p/q), else draws from max(0, p - q) - the tokens are distributed exactly as without drafts, and more drafts stay. `1`: requests without a seed; `2`: seeded ones (and the CLI's `--seed`) too, whose answer for a seed then changes. Greedy is never affected. RTX 5090, Qwen3.8-27B UD-Q4_K_XL, 9 seeds x 512 tokens: temperature 1.0 +1.5 / +2.5 / +1.8% (code / English / Japanese), 0.6 -0.5% - small with the NextN drafter. `STRATA_SPEC_SAMPLING_DTEMP=<f>`: the drafter draws at f x the temperature (0.5 / 0.7 measured no better) |
 | `STRATA_Q35_COPY_K` | 7 | (dense qwen35 with a NextN drafter: Qwen3.8-27B, Qwen3.5-9B, MiMo-9B) the most tokens a window copies from where the text repeats (the longest of the last 4 three-token matches, or the 8-token key table); the count is chosen from the measured hit rate and window time, and a copy window runs only when it beats the NextN rate. `0` = as before v1.3.170 (up to 5). RTX 5090, Qwen3.8-27B L-Q4_0: edit +22.7%, swe-bench +52.2%, prose +3-6%; outputs as without drafts |
@@ -2144,6 +2303,11 @@ From v1.3.71 the engine can take a model's refusal direction out while it runs, 
 16-82 KB file made from the model itself (`--abl-build`). How to turn it on, make and check the file, what it measured
 and the older ways are all in [UNCENSOR.md](UNCENSOR.md).
 
+v1.3.249: a direction a layer (an ABL4 file, `--abl-build --abl-per-layer 0 --abl-from L`) for models whose refusal
+direction turns with the depth, as Qwen4-35B-A3B's does; `tools/abl_prompts.py --ja` adds the Japanese build prompts
+Abyss now ships in `data/abl/`. The Qwen4 recipe, copy-paste, and what it measured:
+[UNCENSOR.md, A direction a layer](UNCENSOR.md#a-direction-a-layer).
+
 ## Settings
 
 (The config file itself - where it is and every key - is described in [SETTINGS.md](SETTINGS.md).)
@@ -2164,6 +2328,8 @@ Environment variables for the engine, in the config's `"env"` block (all of Maya
 | `STRATA_GLM_KEEP_MAP` | off | `1`: the model files stay mapped after the load. By default the engine lets go of the mapping once the weights are in VRAM and the RAM tier - Windows (every model whose files have an unbuffered handle: mapped files slowed its SSD reads 3x), and from v1.3.227 Linux for DeepSeek V4 / V4.1 and Hy4, where the page cache of the files goes too (POSIX_FADV_DONTNEED): ~12 GB less page cache on V4.1, the room the larger setup RAM tier (RAM - 34 GB) uses. The tokens are the same either way (V4.1 UD-IQ2_XXS, `STRATA_DETERMINISTIC=1`: md5 identical). Linux keeps the mapping with `STRATA_GLM_PREFILL_DENSE_TIER` on (its rows come back from it) |
 | `STRATA_GLM_STREAM_FETCH` | on | an expert read from the SSD is copied to VRAM chunk by chunk as the reads land, the PCIe copy running behind the SSD (v1.3.31; DeepSeek V4.1 -9% a token); `0`: the whole expert after the read |
 | `STRATA_GLM_RAM_THP` | on (Linux) | the RAM tier in transparent huge pages, as far as the free 2 MB blocks go (an APU lane re-validates 512x fewer pages: no multi-second lane stalls); `0`: the driver's pinned pages |
+| `STRATA_GLM_HIP_TIER_THP` | on (HIP, a discrete card; v1.3.255) | AMD: the RAM tier is a private mmap in transparent huge pages registered with the GPU, instead of `hipHostMalloc`'s 4 KB pages. ROCm registers those as a KFD userptr, and every page compaction moved (page-cache pressure) was an MMU invalidation that stopped all of the process's GPU queues - decode sat idle 2-11 s in about 1 run in 10, and in 11 of 12 runs under heavy page-cache reads. Compaction skips huge pages. Used only where the registration's device pointer is the host pointer (checked at load; else `hipHostMalloc` as before). An integrated GPU keeps `hipHostMalloc` (not measured). `0`: `hipHostMalloc` (v1.3.254) |
+| `STRATA_GLM_HIP_TIER_COLLAPSE` | on (with `STRATA_GLM_HIP_TIER_THP`; v1.3.255) | the part of the tier the free 2 MB blocks did not cover is faulted in and collapsed into huge pages (`MADV_COLLAPSE`, retried 2 MB at a time), so the whole tier is in pages compaction skips - huge pages for only part of it stalled more than none. The load takes longer: 3-65 s of collapsing for a 60 GB tier, 5-11 s for 46 GB. AI PRO R9700, 512 greedy tokens, runs with a stop > 0.5 s (off -> on), under page-cache pressure (big files read alongside): GLM-5.3-Flash S1 11/12 -> 1/12, median 25.2 -> 40.1 tok/s; V4 Flash 0731 L97 11/12 -> 0/12, 29.3 -> 49.5; V4.1 Flash 1017 Compact JA256 3/3 -> 0/3, 20.1 -> 35.4; Qwen3.8-Flash-Next 16G64G 2/3 -> 0/3, 45.4 -> 53.4; with the iGPU lane (8060S) GLM 3/3 -> 1/3, V4 2/3 -> 0/3. Without pressure: V4 L97 52.0 -> 51.7 tok/s (12 rounds), and the same md5 under `STRATA_DETERMINISTIC=1` on all four, with and without the lane. 64 GB-PC check (60 GB cgroup, RAM tier 46): loads, no OOM kill. `0`: the free blocks only |
 | `STRATA_GLM_RESERVE_MB` | 1536; 700 on a CUDA card of 12 GB or less, for Qwen3.8 on any CUDA card and for DeepSeek V4 0731 on any CUDA card on Linux | VRAM left free beside the expert pool. Qwen3.8 on CUDA keeps 700 on every card from v1.3.132 (no DSpark, and its prompts borrow from the pool): RTX 5090, 432 more expert slots, 4K + 512 decode 113.9 -> 121.1 tok/s without a drafter, 167.7 -> 175.7 with MTP. DeepSeek V4 0731 keeps 700 on Linux CUDA from v1.3.227: RTX 5090, 123 GB RAM, iGPU off, 68 -> 70 expert slots a layer, 8K + 512 decode 72.3 -> 73.8 tok/s and 32K + 512 73.0 -> 74.7 (medians of 3), the same tokens under `STRATA_DETERMINISTIC=1`; with the DSpark drafter (`STRATA_DS4_DSPARK`) a 32K prompt at `--max-context 65536` and at `131072` ran without running out of VRAM. The pool budget kept in `pool_pin.txt` is learned once again for it. GLM-5.3 and V4.1 keep 1536: their prompts take a lighter kernel for the experts the pool holds few rows of, so the pool's size moves their tokens. CUDA keeps 1536 too from v1.3.82 on cards over 12 GB: an RTX 5090 running DeepSeek V4.1 at `--max-context 65536` ran out of VRAM in the attention's and the DSpark drafter's buffers with 700 kept. HIP keeps more since v1.3.68: the first prompt's hipBLASLt GEMMs load their kernels then (~0.7 GB), and with 0.7 GB kept an R9700 at `--max-context 131072` could not load them - every prompt GEMM failed and an 8K prompt took 1,300 s. Decode ~3% slower for the smaller pool. The engine flag `--vram-reserve-mib N` (in a config's `args`) sets the same reserve on every model - the GLM-5.3 / Qwen3.8 / DeepSeek V4.1 pool and the older qwen4exp path's `--expert-cache auto` alike (up to v1.3.129 that pool ignored the flag, #39). With both set, the flag wins (setup writes this variable as a machine default, the flag is the config's own choice; the log then says `NOTE: --vram-reserve-mib N overrides STRATA_GLM_RESERVE_MB=M`) HIP (discrete cards): when the expert warm-up at start hits a GPU fault (#66: an RX 9060 XT 16 GB at 128K + MTP, error 719 with 3072 kept), the server starts the engine again with 2048 more kept (3072 -> 5120 -> 7168, at most 2 times) and the log says `glm fast: HIP0 the warm-up hit a GPU fault with N GB free - retrying with STRATA_GLM_RESERVE_MB=...`; not with `STRATA_GLM_POOL_GB` set |
 | `STRATA_GLM_POOL_GB` | unset | Caps the expert pool's budget at N GB (an A/B, or one slot count on every start: the test runs pin DeepSeek V4.1 JA256 at 21.6 = 67 slots a layer on an RTX 5090). With it set, `STRATA_GLM_POOL_PIN` keeps nothing |
 | `STRATA_GLM_POOL_PIN` | 1 (on) | The expert pool's budget is kept per card + pack + config in `pool_pin.txt` beside the pack (MiB; the key is the GPU UUID, its VRAM, the layers, the bytes held before the pool - context and KV type -, the build and the VRAM settings), so every start carves the same pool whatever other processes hold that day. Before, the slots a layer came from each start's free VRAM: on an RTX 5090, ~0.12 GB held elsewhere moved DeepSeek V4.1 Compact JA256 from 68 to 67 slots a layer, and its answers changed from the 5th token on. A kept budget is used while it is at most 256 MiB above what is free (the rest comes from the reserve); short by more (another process holds VRAM), that start sizes from its free VRAM and says so in one line, and the kept budget stays for the next start; 1 GiB or more free beyond it learns it again. `0`: off (sized from the free VRAM every start); `reset`: learn this key's budget again (deleting `pool_pin.txt` learns all). `STRATA_GLM_POOL_GB` and unified memory skip it |
@@ -2186,7 +2352,7 @@ Environment variables for the engine, in the config's `"env"` block (all of Maya
 | `STRATA_GLM_PREFILL_XQ8K` | on | prompt, layers with CPU-lane experts: x goes down to the CPU as Q8_K blocks, quantized on the GPU with the CPU quantizer's arithmetic (the same bytes, ~28% of the floats' size); `0`: floats, quantized on the CPU |
 | `STRATA_GLM_CPU_EXACT` | `1` (Qwen3.8 on x86 CPUs), `0` (other models: their rows were slower - GLM-5.3 decode -14%, V4.1 -5% on an RTX 5090) | the CPU lane computes its experts with the GPU kernels' own arithmetic (the GPU's 8-bit activations, its integer sums), so an expert gives the same numbers on either side; `0` = the older ggml-cpu dots. ARM CPUs keep the older dots |
 | `STRATA_GLM_LANE_XC` | `1` (CUDA on x86, Qwen3.8), `0` (other models, HIP, ARM) | with `STRATA_GLM_CPU_EXACT`, the CPU lane's experts give the GPU's bits exactly (the GPU's float order and its exp in the SiLU), and the layer's expert sum is taken in fixed point (each weighted expert row to a 64-bit integer of 2^-34, the sum rounded to a float once: the same bits in any order, at least as accurate as the float sum), so it does not depend on which experts the CPU computed. The prompt's CPU share follows too (`STRATA_GLM_PREFILL_XROWS`). Greedy answers are then the same run to run without `STRATA_DETERMINISTIC` (prompts up to about 2,000 tokens a chunk on Qwen3.8; longer chunks are added into the output window as it fills, in the order the experts ran). `0` = the CPU's experts summed apart and added last, the prompt's share by timing (the older behaviour). Off with expert deferral (`STRATA_GLM_DEFER`) and EXL3 experts. Other models (GLM, Ornith, DeepSeek V4): `1` turns it on (not measured yet) |
-| `STRATA_Q4X_VERIFY_EXACT` | `1` (CUDA), `0` (HIP) | Qwen3.8 with drafts (MTP, DFlash 2): the verify window's dense GEMVs give each column the token path's sums, so greedy answers with drafts equal the ones without (v1.3.125). On HIP that runs as one GEMV a column - the dense weights and the output head read once per column - and cost an AI PRO R9700 with MTP 87 -> 67 tok/s (#42), so HIP keeps the shared-read GEMVs (as before v1.3.125; answers with drafts can part from the ones without late in an answer). `1` / `0` force either; `STRATA_DETERMINISTIC` sets `1` |
+| `STRATA_Q4X_VERIFY_EXACT` | `1` (CUDA; HIP: Qwen4), `0` (HIP: Qwen3.8-Flash-Next) | `qwen4exp` with drafts (n-gram, MTP, DFlash 2): the verify window's dense GEMVs give each column the token path's sums, so greedy answers with drafts equal the ones without (v1.3.125). On HIP that runs as one GEMV a column - the dense weights and the output head read once per column - and cost an AI PRO R9700 with MTP 87 -> 67 tok/s (#42), so HIP keeps the shared-read GEMVs for Qwen3.8-Flash-Next (as before v1.3.125; answers with drafts can part from the ones without late in an answer). Qwen4 (every other `qwen4exp` model) is exact on HIP too from v1.3.254: on an AI PRO R9700, Qwen4-35B-A3B UD-Q4_K_XL with every drafter gives the answer without drafts, at ~10% of MTP / DFlash 2's speed (code: MTP 115 -> 101, DFlash 2 128 -> 110 tok/s). `1` / `0` force either; `STRATA_DETERMINISTIC` sets `1` |
 | `STRATA_DS4_VERIFY_EXACT` | `1` (CUDA), `0` (HIP) | DeepSeek V4 / V4.1 verify windows: the dense GEMVs give each column the token path's sums, as `STRATA_Q4X_VERIFY_EXACT` (v1.3.145; with one warp a row instead, V4 0731's 3-column windows parted from the token path at token 16 under `STRATA_DETERMINISTIC`, which sets 1) |
 | `STRATA_Q35_VERIFY_EXACT` | `1` (CUDA), `0` (HIP) | Qwen3.8-27B (dense) verify windows: the GEMVs give each column the token path's sums, as `STRATA_Q4X_VERIFY_EXACT` (with one launch a type, UD-IQ2_XXS's n-gram windows parted from the answer without drafts at token 135 of a 4K prompt); `0`: that launch |
 | `STRATA_GLM_CPU_CAL_RETRY` | 3 | when the start-up timing of the CPU lane looks disturbed (other work running on a quarter of the CPUs, or its slowest run over 3x the median), it is taken again up to this many times, 1 s apart, and the lowest kept; a CPU still busy after that is reported in the log. `0`: one timing |
@@ -2228,7 +2394,7 @@ Environment variables for the engine, in the config's `"env"` block (all of Maya
 | `STRATA_ANSWER_ROOM` | 1 | (server) the answer room: with thinking on, a reasoning block still open when a quarter of the max tokens is left (at least `STRATA_GLM_THINK_RESERVE`, 1024, at most half) is closed the way the thinking budget closes it (the bridge, then `</think>`), so a capped request ends with an answer instead of an empty `length` - with the run config's `thinking_budget` or without it (before, only with it); `usage` says `reasoning_closed_by: "answer_room"`. `0` = off |
 | `STRATA_INK_REWRAP_BUDGET` | 512 | (server, Inkling 2) a thinking message the model opens again after an earlier one counts against the same thinking budget (the run config's `thinking_budget` or the answer room); one opened when the budget is used up may think this many tokens more. Then the server closes it (the bridge, `<|end_message|>`) and starts the answer message, so the turn does not think on to `max_tokens` with an empty answer. An answer whose thinking stays within the budget is unchanged. `0` = off (before v1.3.209) |
 | `STRATA_SOFT_END` | 16 | (server) an end-of-turn token (`<|im_end|>`, GLM's `<|observation|>`, DeepSeek's end of sentence, ...) inside the reasoning or an open tool call is kept as text and the answer goes on, at most this many times a request (a file written by a tool call that quotes a chat template); `0` = such a token always ends the turn |
-| `STRATA_LANG` | (none) | (server) the default language profile of every request (`ja-en`, `zh-en`, `ko-en`, `en`; see "Keeping the answer in one language"): tokens of the other scripts are banned in the answer; a request's own `"lang"` wins, `off` = none |
+| `STRATA_LANG` | (none) | (server) the default language profile of every request (`ja-en`, `ja-en-strict`, `zh-en`, `ko-en`, `en`; see "Keeping the answer in one language"): tokens of the other scripts are banned in the answer; a request's own `"lang"` wins, `off` = none |
 | `STRATA_LANG_THINK` | 0 | (server) `1` = the language profile applies to the reasoning as well (the default: the answer only) |
 | `STRATA_JA_SYSPROMPT` | 1 | (server) DeepSeek V4 0731: a request without a system message whose last user message has kana gets the system message `日本語で答えてください。` (see "Keeping the answer in one language"); `0` = off |
 | `STRATA_KEEP_PAST_THINK` | 1 | (server) Qwen3.5-family chat templates from before 2026-11 (Ornith-1.5-122B, Qwen3.5-9B QSA) drop the `<think>` block of assistant turns before the last user message, so turn 2 cannot reuse turn 1 and reads the whole conversation again; the server gives such a template the newer test (keep it unless `preserve_thinking` is false). `0` = the template as it is |
@@ -2266,15 +2432,19 @@ Environment variables for the engine, in the config's `"env"` block (all of Maya
 | `STRATA_GLM_HC_CPU` | on (HIP), off (NVIDIA) | deepseek4: the CPU / iGPU lane's part of a MoE layer is added by the next layer's attention-side mHC read (hc3) instead of a wait kernel of its own - a launch less a layer, the answer read by hc3's 32 blocks (v1.3.42). Bit-identical; `0`: the wait kernel; `1` on NVIDIA too (not measured there) |
 | `STRATA_GLM_HC3_V41` | on (HIP), off (NVIDIA) | DeepSeek V4.1: the mHC read at its 5120 width as hc3 (40 blocks, the lagged collapse) instead of hc2. Only the sums' order changes. RTX 5090, V4.1 JA256, p4k + 512 tokens, n-gram drafts off: decode median 65.1 -> 67.9 tok/s (+4%, 3 runs each), but the KL on 8 held-out sequences went up on 7 of 8 (mean 0.3815 -> 0.3839), so NVIDIA keeps hc2; `1`: hc3 on NVIDIA too, `0`: hc2 on HIP |
 | `STRATA_Q4X_PLE_GGUF` | the pack's | Qwen3.8-Flash-Next: read the PLE table (`per_layer_token_embd`) from this GGUF instead. IQ4_NL, Q5_1, Q8_0 or BF16 (Q5_1 / BF16 from v1.3.117). RTX 5090, 16G64G (M16b) KL against NVFP4: IQ4_NL 0.0826, Q5_1 0.0732, Q8_0 0.0714 at the same speed; the table is read row by row, so a bigger type costs disk, not VRAM |
+| `STRATA_Q4X_PLE_RAM` | automatic | `qwen4exp` (Qwen4-35B-A3B, Qwen3.8-Flash-Next): `1` reads the whole PLE table into page-locked RAM at load and takes every row from there (no SSD read waited on before layer 1; the same tokens), `0` reads the rows from the SSD as before (v1.3.252). Automatic: on when MemAvailable covers the table's file + `STRATA_GLM_RAM_HEADROOM_GB` + every routed expert, the file + the experts stay within 73% of the RAM, and the memory is not unified. RTX 5090, Qwen4-35B-A3B UD-Q4_K_XL: 11.5 GB pinned, ~2.6 s at load, n-gram +6-11%, DFlash 2 +5-16%, 4K prompt ~3,400 -> ~4,700 tok/s; Qwen3.8-Flash-Next 16G64G: the table's shard is 51.3 GB (47.8 GiB), so it stays off on a 123.5 GiB machine; forced on it pins 28.8 GB (7 s), code +3.9% (one run). HIP (v1.3.254, `STRATA_HIP_PATH` bit 32): the buffer is page-locked with `mlock` instead of registered with the GPU - only the CPU reads it, and a registered range let MMU invalidations (compaction, page-cache pressure) stop the GPU for seconds mid-decode in about 1 run in 3 on an AI PRO R9700 |
 | `STRATA_Q4X_PLE_PREFETCH` | on | Qwen3.8-Flash-Next with the MTP drafter: each verify window's PLE table rows (16 SSD reads a token) are read into the row cache as soon as the drafter knows the token, a draft step before the window needs them (v1.3.87). RTX 5090, ISTA IQ3_S: the window's wait for its rows 0.8-1.1 ms -> 0.1-0.25 ms, drafter on +3%. `0`: read when the window starts |
 | `STRATA_Q4X_HC_FUSE` | on (NVIDIA), off (HIP) | Qwen3.8-Flash-Next: a token's hyper-connection mixes (97 a token) in two launches instead of five, the same bits (v1.3.86; `hc4_fused_parity` checks it). RTX 5090, ISTA IQ3_S: the mixes 2.98 -> 2.21 ms a token, token by token +8%. The MTP verify windows too from v1.3.87 (a window's 97 mixes 2.6 -> 1.8 ms at 2 columns, 5.5 -> 2.6 ms at 5; drafter on +8%). `0`: five launches; `2`: tokens fused, windows five (for A/B) |
-| `STRATA_Q4X_GDN_FUSE` | on (NVIDIA), off (HIP) | Qwen3.8-Flash-Next: a delta-net layer's middle (the q / k L2 norm and the gates, the recurrence, the gated output norm and its q8_1) in one launch instead of four, token by token and in the MTP verify windows (there after the gates: three launches into one); the same bits (`gdn_core_parity`). RTX 5090: 36 layers 0.44 -> 0.33 ms a token alone, about +1% decode (within the bench's drift). `0`: the separate launches |
+| `STRATA_Q4X_GDN_FUSE` | on (NVIDIA; HIP from v1.3.254, `STRATA_HIP_PATH` bit 2) | `qwen4exp` (Qwen3.8-Flash-Next, Qwen4): a delta-net layer's middle (the q / k L2 norm and the gates, the recurrence, the gated output norm and its q8_1) in one launch instead of four, token by token and in the MTP verify windows (there after the gates: three launches into one); the same bits (`gdn_core_parity`). RTX 5090: 36 layers 0.44 -> 0.33 ms a token alone, about +1% decode (within the bench's drift). `0`: the separate launches |
+| `STRATA_Q4X_HC_CLUSTER` | on (NVIDIA sm_90+) | `qwen4exp`: the hyper-connection's combine + norm (`hc4_combine_norm`, ~80 a token) on a cluster of n_embd / 256 blocks a stream instead of one block, the norm's sum read through distributed shared memory in the old order - the same bits (Qwen4-35B-A3B: ~6.1 -> ~3.5 us each). `0`: one block a stream |
+| `STRATA_Q4X_TOPP_FAST` | on | `qwen4exp` drafters (MTP, DFlash 2): the draft's top probability over 8 blocks instead of one (the same partial sums in the same order: the same bits; ~41 -> ~13 us a pick on an RTX 5090). `0`: one block |
 | `STRATA_Q35_QSA` | on when the GGUF has QSA indexers | Dense qwen35 GGUFs with QSA indexer tensors (`attention.indexer.*`, e.g. higa2515/Qwen3.8-27B-QSA-GGUF; layer and head counts are read from the GGUF): past top_k + 3 cells each full-attention layer attends to the indexer's top_k / 4 best 4-cell blocks plus the query's own block (top_k from `attention.indexer.top_k`: 2048 = 512 blocks on the 27B file; prompt, decode and MTP verify windows; all KV is kept); an attention layer whose `attention.compress_ratios` entry is 0 stays dense. `0` = dense attention as on a normal file (the same output as before this feature); `2` = the indexer keys are still built but attention stays dense (a test control). Off with `--kv` quantized KV and for requests with images (dense there); on AMD (HIP) from v1.3.170 (dense before). |
 | `STRATA_Q35_QSA_DENSE_LAYERS` | unset | Test control for the QSA path above: a comma list of attention layers (e.g. `3,31`) that stay dense although the file has indexers for them (the same file, those layers' indexers unused). A shipping file says it in its metadata instead: `attention.compress_ratios` 0 on an attention layer = that layer dense (Qwen3.5-9B QSA keeps layer 3 dense this way, [Qwen3.5-9B QSA](#qwen35-9b-qsa)). Unset: the file's ratios as they are. |
 | `STRATA_Q35_QSA_PICK` | unset | Test control for the QSA path above, not for use: `recent` replaces the indexer's choice with the newest 512 blocks (a sliding window), `first` with the oldest ones. |
 | `STRATA_Q4X_QSA_BATCH` | on (NVIDIA), off (HIP) | Qwen3.8-Flash-Next prompts: the QSA layers' attention for the rows past the first 2,051 cells runs 64 rows a launch, each over its own selected cells read in place, instead of a cell copy and an attention launch a row; the indexer keys of a sub-batch go in two launches instead of one a row. The same bits (`qsa_rows_parity` checks both). RTX 5090, ISTA IQ3_S: the QSA stage 2,000 -> 346 ms over the bench's 12,353 prompt tokens; 8K prompt 1,555 -> 2,360 tok/s (+52%), 32K 1,710 -> 3,015 (+76%), 2K +5%. `0`: a row at a time |
 | `STRATA_Q4X_QSA_DECODE` | on (NVIDIA), off (HIP) | Qwen3.8-Flash-Next decode: the QSA layers' attention token by token and in the MTP verify windows reads its cells in place, a few query heads a block, instead of a cell copy and attn_decode (a window's columns in one launch, one selection call for them, its indexer keys in two launches). The same bits (`qsa_rows_parity`). RTX 5090, 2,051 cells a layer: a token 22 -> 18 us, a 4-column window 88 -> 24 us, 8 columns 177 -> 34 us; --bench decode (drafter on) 126.9 / 128.9 -> 131.0 / 131.3 tok/s (about +2.6%, inside the bench's drift). `STRATA_Q35_ROWS_HPW` (query heads a block: 1, 2, 3, 4 or 6; default 2 for one row, 4 up to 5, else 6) is for tuning. `0`: the old launches |
 | `STRATA_GLM_WAIT_FETCH` | on (HIP), off (NVIDIA) | the MoE layer's wait for disk reads and its copies of RAM-tier experts in one launch instead of two (v1.3.42; the same work); `0`: two launches |
+| `STRATA_HIP_PATH` | `55` (1 + 2 + 4 + 16 + 32) | HIP builds, `qwen4exp` decode (Qwen4-35B-A3B, Qwen3.8-Flash-Next): the AMD path's pieces, a bit mask (v1.3.254). Each keeps the bits of the launches it replaces (the same tokens). `1`: the hyper-connection's silu + up GEMV + mix in one launch (token path and verify windows); `2`: the delta-net core in one launch (`STRATA_Q4X_GDN_FUSE`'s default on HIP); `4`: the hyper-connection's combine + norm with 1024 threads a stream; `16`: with every expert in VRAM (no CPU lane), the shared expert's gate/up before the route and its SwiGLU in the route launch; `32`: the PLE table in RAM page-locked with `mlock`, not GPU-registered (`STRATA_Q4X_PLE_RAM`). AI PRO R9700, Qwen4-35B-A3B UD-Q4_K_XL, code without a drafter: `0` 84.2 -> `7` 94.2 tok/s, and bit 32 removed the multi-second stalls (8 rounds: median 84.2 [52.8-94.2] -> 93.6 [87.6-95.6]). `0`: the shared launches of v1.3.253. CUDA is unchanged |
 | `STRATA_HIP_EXPERTS_LEGACY` | off | `1`: the original decode expert kernels instead of the RDNA ones (gfx1100, gfx1201 since v1.3.40: gate/up and down ~20% faster on an AI PRO R9700; gfx1151 all but the IQ3_XXS down). Bit-identical either way |
 | `STRATA_HIP_OWN_GEMM` | on | HIP builds: the prompt path's matrix products (FP16 / BF16 / F32 weights x tokens, F32 accumulation; every model's dense projections, the GLM MLA head products, the DeepSeek V4 / V4.1 indexer and Engram, Hy4, the dense FFN when MMQ is off) run on the engine's own kernels instead of hipBLAS / rocBLAS / hipBLASLt (issue #49: an access violation inside `hipblasGemmEx` -> `rocblas_gemm_ex` -> `hipblasLtMatmul` on TheRock ROCm 7.14.1). RDNA3 / RDNA3.5 (gfx11) and RDNA4 (gfx12, see `STRATA_HIP_GEMM_WMMA12`) use WMMA; other cards a plain FMA kernel. Only the summation order changes (KL against the library path within noise). The log says `hip gemm: HIP0 (gfx1151) on the own GEMM ...` at the first prompt. `0`: hipBLAS as before (and `STRATA_HIPBLASLT_TUNING` is read again). CUDA is unchanged |
 | `STRATA_HIP_GEMM_WMMA12` | on | RDNA4 (gfx1200 / gfx1201: RX 9060 / 9070, AI PRO R9700): the own GEMM's 16-bit products on the WMMA kernel (#49, RX 9070 XT: `own_gemm_test --lib` 40 / 40, Ornith-1.5-122B 5K / 19K / 77K prompts 901 / 868 / 596 -> 1,612 / 1,471 / 830 tok/s against the plain kernel). `0`: the plain FMA kernel |
@@ -2283,7 +2453,8 @@ Environment variables for the engine, in the config's `"env"` block (all of Maya
 | `STRATA_GLM_PROMOTE_RATIO` / `_MARGIN` | 4 / 16 (Qwen3.8: 2 / 8) | a RAM-tier expert replaces a resident one when its use count passes ratio x the resident's + margin (2 / 4: the old, churnier rule). Qwen3.8-Flash-Next swaps sooner and moves up to 16 experts a token boundary (`STRATA_GLM_PROMOTE`, else 8): its ~2 MB experts copy in ~0.3 ms (v1.3.86; RTX 5090, ISTA IQ3_S: VRAM hits 60-77% -> 68-89%, +12-15%) |
 | `STRATA_GLM_BG_SPLIT` | 1 for Qwen3.8, else 0 | background promotions also while the CPU lane takes only part of the RAM-tier experts (0: only when it takes all of them, as before). Qwen3.8 whose VRAM pool holds half of the experts or more swaps at ratio 1 / margin 2 (RTX 5090, Swift 1.5 IQ2_XS 32 GB: VRAM hits 95.0 -> 96.2%, 176 -> 182 tok/s); a tighter pool keeps 2 / 8 |
 | `STRATA_GLM_FETCH_COLS` / `STRATA_GLM_CPU_WAIT_COLS` | 1 for Qwen3.8, else 0 | the speculative verify window waits for the CPU lane and fetches its experts with one kernel for all columns instead of one per column (the same arithmetic) |
-| `STRATA_GLM_GRAPH` / `STRATA_GLM_GRAPH_MOE` | 1 / 1 on CUDA, 0 on HIP | Qwen3.8's verify window replays each delta-net layer from a CUDA graph (0: launched kernel by kernel; `_MOE=0`: the MoE dispatch outside the graph). The same tokens; launches a token 453 -> 254 (RTX 5090: no change in speed; DGX Spark, with PDL: 43.4 -> 47.1 tok/s) |
+| `STRATA_GLM_GRAPH` / `STRATA_GLM_GRAPH_MOE` | 1 / 1 (HIP too since the token graphs; before: 0 on HIP) | `qwen4exp`'s verify window (Qwen3.8-Flash-Next, Qwen4) replays each delta-net layer from a CUDA / HIP graph (0: launched kernel by kernel; `_MOE=0`: the MoE dispatch outside the graph). The same tokens; launches a token 453 -> 254 (RTX 5090: no change in speed; DGX Spark, with PDL: 43.4 -> 47.1 tok/s; AI PRO R9700, Qwen4-35B-A3B with `STRATA_HIP_GRAPH`, code: MTP 101.5 -> 105.8, n-gram 99.3 -> 101.8 tok/s) |
+| `STRATA_HIP_GRAPH` | on | HIP builds, `qwen4exp` decode (Qwen4-35B-A3B, Qwen3.8-Flash-Next): the token path's layers as HIP graphs - each run of launches with no position argument and no host read (everything but the attention layers' mixers and the PLE rows' read) is captured at its second token and replayed after; the same kernels with the same arguments, so the same tokens. Fewer launches and faster kernels on RDNA. AI PRO R9700, Qwen4-35B-A3B UD-Q4_K_XL, 3 interleaved rounds (with `STRATA_GLM_GRAPH` on), tok/s code / Japanese: no drafter 93.2 / 93.8 -> 99.9 / 100.5, n-gram 93.9 / 93.7 -> 99.7 / 99.8, MTP 101.1 / 92.0 -> 106.0 / 96.9, DFlash 2 109.4 / 95.7 -> 115.5 / 101.7; Qwen3.8-Flash-Next 16G64G (CPU lane on) 50.1 -> 53.2, with MTP 63.9 -> 74.8. `0`: the launches one by one. CUDA is unchanged |
 | `STRATA_GLM_PDL` / `STRATA_GLM_PDL_PREFETCH` | on for an integrated GPU (sm_90+) and for Qwen3.8 and Inkling 2 on a discrete sm_120+ card (RTX 50, v1.3.132; Inkling 2 since v1.3.192); off for other discrete cards and models / 1 | programmatic dependent launch: a kernel starts while the one before finishes (DGX Spark, Qwen3.8 16G64G: 25.0 -> 30.7 tok/s without MTP, 43.4 -> 46.5 with it; RTX 5090, Qwen3.8 UD 3.1 4K + 512: 128.0 -> 137.8 without MTP, 178.6 -> 184.7 with it; Inkling 2 Mini UD-Q4_K_XL, short context, with its token graph: 150.2 -> 162.8; GLM-5.3 / V4 / V4.1 on an RTX 5090 measured no gain and keep it off). `_PREFETCH`: the GEMVs pull their weight rows into L2 early (0: not; 2: also without PDL) |
 | `STRATA_GLM_UMA` / `STRATA_GLM_UMA_HEADROOM_GB` | 1 / 8 (CUDA) | an integrated GPU (DGX Spark) sizes its tiers from the unified memory, leaving `_HEADROOM_GB` free (0: the discrete-card policy, A/B) |
 | `STRATA_GLM_UMA_SHARE` / `STRATA_GLM_UMA_OTHERS_GB` | 0 / 16 | an integrated GPU: when other processes hold more than `_OTHERS_GB` of the shared memory and the experts no longer fit because of it, the engine stops at load and names the biggest ones (a second engine left running ran a DGX Spark out of memory); `STRATA_GLM_UMA_SHARE=1` starts anyway. A model bigger than the machine with nothing else running is not stopped |
@@ -2350,8 +2521,10 @@ Environment variables for the engine, in the config's `"env"` block (all of Maya
 | `STRATA_GLM_MLA_COLS` | on | GLM-5.3-Flash verify window: the absorbed attention k_b / v_b GEMVs of all columns in one launch each, each weight read once (v1.3.119; every column's sums as before, the same tokens). `0`: a column at a time |
 | `STRATA_GLM_KDA_OOP` | on | GLM-5.3-Flash verify window: column 0 writes its KDA state straight into the rewind copy and the next column reads it from there, and a rewind replays from it the same way - no 2 x 146 MB of state copies a window (v1.3.119; the same sums). `0`: the copies |
 | `STRATA_GLM_ROUTE_COLS` | on (Qwen3.8) | a verify window's routes, one per column, in one launch (v1.3.119: the same plans in the same order; a launch a column was 48 x T launches a window, ~13 us each on a DGX Spark). `1` on other models too, `0`: a launch a column |
-| `STRATA_GLM_ROUTE_QUIET` | on (Inkling) | with `STRATA_GLM_ROUTE_COLS`: when no column changes the shared expert state (every chosen expert in VRAM, no CPU lane, no helper), every column of the launch routes at once instead of one after another - the same plans and requests, any other launch takes the turns as before (Inkling `--parallel` 8 streams: the route 38.7 -> 18.4 us a layer). `1`: other models too, `0`: off |
-| `STRATA_GLM_ROUTE_QUIET_MIN` | 4 | the fewest columns a launch for `STRATA_GLM_ROUTE_QUIET` (at 2 it cost more than it saved) |
+| `STRATA_GLM_ROUTE_QUIET` | on (Inkling, Qwen4-35B-A3B / Qwen3.8-Flash-Next) | with `STRATA_GLM_ROUTE_COLS`: when no column changes the shared expert state (every chosen expert in VRAM, no CPU lane, no helper), every column of the launch routes at once instead of one after another - the same plans and requests, any other launch takes the turns as before (Inkling `--parallel` 8 streams: the route 38.7 -> 18.4 us a layer). `1`: other models too, `0`: off |
+| `STRATA_GLM_ROUTE_QUIET_MIN` | 4 (2 on `qwen4exp`) | the fewest columns a launch for `STRATA_GLM_ROUTE_QUIET` (at 2 it cost Inkling more than it saved; `qwen4exp` with `STRATA_GLM_ROUTE_PLAN_EARLY` gains from 2) |
+| `STRATA_GLM_ROUTE_PLAN_EARLY` | on (`qwen4exp`), off (others) | the route kernel computes a route's weights (the k probabilities, their sum in double, 1 / sum) right after its top-k by one lane, outside a verify launch's column turn, reads the spare slots only when an expert needs one, and pulls the layer's table rows and bias into L2 before the PDL wait. The same plans, weights and requests. RTX 5090, Qwen4-35B-A3B UD-Q4_K_XL, with `STRATA_GLM_ROUTE_QUIET` on (3-round median, code): n-gram 251.4 -> 255.3, MTP 319.9 -> 328.7, DFlash 2 407.9 -> 447.9 tok/s; ja: n-gram 243.4 -> 247.4, MTP 267.2 -> 274.2, DFlash 2 257.5 -> 261.5. `0` / `1` force it off / on |
+| `STRATA_GLM_ARGMAX_COLS` | on | `qwen4exp` verify windows and drafter picks: the columns' argmax (and the drafter's top probability) in one multi-block launch instead of one single-block launch a column, the same tie rule. `0`: a launch a column |
 | `STRATA_GLM_MVN_PDL` | on | the verify window's dense GEMVs (`mvn`) start with programmatic dependent launch and pull their weight rows into L2 before they wait for the launch before them, as the token path's GEMVs do (v1.3.119, CUDA; the same sums). `0`: launched as before |
 | `STRATA_Q35_MTP_Q4` | off | `1` (experiment): Qwen3.8's MTP drafter reads 4-bit copies of its Q8_0 projections (IQ4_NL) and its head (Q4_K), made at load. The draft step is faster, fewer drafts are kept (DGX Spark: 87.6% -> ~80% accepted); the verify window decides every token, so the answer is the model's, but the tokens can differ from a run without it (v1.3.119) |
 | `STRATA_DETERMINISTIC` | off | `1` (a test mode, slower): the choices that follow wall-clock timing are switched off - the prompt's CPU / iGPU share, the decode CPU / iGPU lane, the background tier moves and read-ahead, the n-gram gate, the pack's `expert_usage.txt` - and runs the prompt path's expert sums in one order whatever the pool holds (`STRATA_MMQ_WHOLE_K=1`, `STRATA_GLM_PREFILL_WINDOW=0`), so two runs of the same request give the same tokens (for A/B checks of a change that must not change them). A switch already set in the environment is kept. **A test switch, not a runtime setting:** it freezes the expert tiers where they start, so every expert outside them is fetched again for every token. On a PCIe-bound card that is a large loss - an RTX 4090 + 96 GB on Qwen3.8 UD-Q4_K_XL went from 54.1 to 14.6 tok/s (3.7x slower), RAM fetches ~20 -> 214 a token (#39). For the same answers run to run in normal use, Qwen3.8 has the exact lane combine (`STRATA_GLM_LANE_XC`, on by default since v1.3.127/v1.3.128) at no speed cost |
@@ -2361,7 +2534,11 @@ Environment variables for the engine, in the config's `"env"` block (all of Maya
 | `STRATA_INK_DSPARK_N` | 7 | the drafter's drafts a step (1 .. 7; the window checks the token and up to 7 drafts, its width from the cost table) |
 | `STRATA_INK_DSPARK_CTX` | 32768 | the drafter's global-attention layer keeps this many positions of context K/V (clamped to the context length; the other two layers keep a 1,024-position window) |
 | `STRATA_INK_DSPARK_DEFER` | 1 | the drafter's context rows of single tokens wait in its accumulators (up to 64) and go in one pass before the next draft, verify window or prompt chunk, instead of a commit (~12 small launches) behind every token; the same rows, the same drafts. Where the gate rests the drafter (prose / Japanese) the commits mostly go: RTX 5090, deterministic prose 175.1 -> 176.3 tok/s. `0`: a commit after every token |
-| `STRATA_INK_DSPARK_GATE` | 1 | the drafter's gate: every 16 drafted steps, their tokens over their time (the drafting + the token or window) are set against the single token's; when drafting lost, the drafter rests for 32, 64 .. 512 steps (a token at a time; prompt-lookup repeats still tried), then measures again. The single token's rate is measured on plain steps (`STRATA_INK_DSPARK_PROBE`). Inkling's token is one CUDA graph (~5.4 ms on an RTX 5090), so a draft's ~1.1 ms does not pay on prose / Japanese. The kept tokens are the target's either way. Also Qwen4-35B-A3B's DFlash 2 drafter (unreleased; without the early rule, `STRATA_INK_DSPARK_GATE_EARLY`). `0`: draft every step |
+| `STRATA_INK_DSPARK_GATE` | 1 | the drafter's gate: every 16 drafted steps, their tokens over their time (the drafting + the token or window) are set against the single token's; when drafting lost, the drafter rests for 32, 64 .. 512 steps (a token at a time; prompt-lookup repeats still tried), then measures again. The single token's rate is measured on plain steps (`STRATA_INK_DSPARK_PROBE`). Inkling's token is one CUDA graph (~5.4 ms on an RTX 5090), so a draft's ~1.1 ms does not pay on prose / Japanese. The kept tokens are the target's either way. Also Qwen4-35B-A3B's DFlash 2 drafter (v1.3.246; without the early rule, `STRATA_INK_DSPARK_GATE_EARLY`). `0`: draft every step |
+| `STRATA_Q4X_DFLASH_NGRAM` | 1 | Qwen4-35B-A3B's DFlash 2: while the gate or the CJK rule rests the drafter, a prompt-lookup repeat's window is sized by the window cost table, as without a drafter (v1.3.248). `0`: only repeats whose first draft's share right is >= `STRATA_DS4_DSPARK_NGRAM_P`, as v1.3.246 |
+| `STRATA_Q35_MTP_K` | 4 for Qwen4-35B-A3B / Qwen3.8-Flash-Next (`qwen4exp`), 2 for Qwen4 on HIP (v1.3.255), 1 for Ling, else 3 | the MTP / NextN block's drafts a window at most (1-5); the chain stops earlier at the first draft below `STRATA_Q35_MTP_MIN` (Qwen4: 0.75). HIP: an AI PRO R9700's verify window costs 5-7 ms a column, so deeper drafts do not pay - Qwen4-35B-A3B UD-Q4_K_XL, 512 tokens, median of 3 interleaved rounds: code 101.4 -> 103.5 tok/s, English 94.3 -> 96.1, Japanese 92.0 -> 92.3 (2 against 4; the same md5). Qwen3.8-Flash-Next (told apart by n_embd 2560 / hyper-connection rank 320) keeps 4 on HIP; CUDA is unchanged |
+| `STRATA_Q4X_DFLASH_N` | the drafter's block size - 1 (7 for Qwen4-35B-A3B's DFlash 2); 3 for Qwen4 on HIP (v1.3.255) | DFlash 2's drafts a step at most (1-7); the decode cuts the width further by the drafts' confidences against the measured window times. HIP, AI PRO R9700, Qwen4-35B-A3B UD-Q4_K_XL, median of 3 interleaved rounds: code 109.2 -> 113.2 tok/s, English 91.2 -> 94.2, Japanese 95.5 -> 95.5 (3 against 7; the same md5). Qwen3.8-Flash-Next keeps its own on HIP; CUDA is unchanged |
+| `STRATA_Q4X_DFLASH_FAST` | 1 | with a DFlash 2 drafter on `qwen4exp` (Qwen4-35B-A3B, Qwen3.8-Flash-Next), the token keeps `STRATA_Q4X_EARLY_BOUNDARY` and `STRATA_Q4X_PLE_SPEC` (a verify window right after skips the boundary the token already ran). Timing only (v1.3.248). `0`: both off with the drafter, as v1.3.246 |
 | `STRATA_INK_DSPARK_GATE_EARLY` | 4 | the gate's early loss: after this many drafted steps of a measure (fewer than 16), a rate below 0.85 of the single token's ends the measure as a loss, so the drafter rests sooner on prose / Japanese. `0`: always the full 16 |
 | `STRATA_INK_DSPARK_GATE_FIRST` | 0 | the answer's first this many steps go without the drafter (a token at a time) before the gate's first measure (a test knob) |
 | `STRATA_INK_DSPARK_GATE_AFTER0` | 0 | a drafted step that kept no draft rests the drafter for this many steps (a test knob) |
@@ -2396,6 +2573,7 @@ Environment variables for the engine, in the config's `"env"` block (all of Maya
 | `STRATA_PAR_PREFILL_MB` | 2048 | `"parallel"` above 1: the prompt path's own VRAM region (MB), allocated at start instead of borrowing the expert pool's tail - a borrow moved the tail's experts to RAM and back while the other requests waited (~150 ms for a 40-token prompt). 0: borrow as with one request |
 | `STRATA_PAR_TRACE` | unset | `1`: a line a prompt chunk with its stages' times (lane switch, conversation restored or reset, the read, the snapshot) |
 | `STRATA_INK_FP4ACT` | 0 | Inkling 2 Mini prompts, **lossy, opt-in** (CUDA sm_120 - RTX 50 series - only, with the sm_120a code the default build has): the NVFP4 experts (layers 0-19; the Q8_0 layers 20-23 stay on MMQ) with FP4 activations on the block-scaled FP4 tensor cores, gate/up with the experts' scales and the SwiGLU in one product. `1`: one FP4 term a value (E2M1 codes under a UE4M3 scale a 16 values, a float scale a row); `2`: two terms (the first term's residual quantized the same way, x ~ q1 + q2: about 8 bits). `0` (the default) keeps the exact int8 path, the same bits as before. RTX 5090, UD-Q4_K_XL, server, 16K prompt, median of 6: prose 9,075 -> 13,122 tok/s (`1`, +45%) / 11,798 (`2`, +30%), code 9,064 -> 13,117 / 11,792. Prompt-path KL against the llama.cpp Q8_0 reference (3,071 positions; the Japanese third in parentheses): exact 0.0056 (0.0059), `1` 0.0141 (0.0144), `2` 0.0059 (0.0077); top-1 96.9% / 95.5% / 96.7%. Decode, the verify window and DSpark are unchanged. Elsewhere (HIP, other GPUs) a line on stderr and the exact path |
+| `STRATA_Q4X_FP4ACT` | 0 | Qwen4-35B-A3B from RadixArk's NVFP4 checkpoint (`tools/q4_nvfp4_convert.py`, v1.3.249) prompts, **lossy, opt-in**, CUDA sm_120 only: the NVFP4 experts with FP4 activations, as `STRATA_INK_FP4ACT` (`1` one FP4 term, `2` two). Not recommended: RTX 5090, a 4K prompt 3,452 tok/s (median of 5) -> 3,579 (median of 3), +3.7%,, while the prompt path's KL against the exact path (the last 512 positions of the 4K prompt) is 0.493 (`1`) / 0.306 (`2`), same top token 84.3% / 87.9%. Decode is unchanged. `0` (the default): the exact int8 path. Where it cannot run, one line says why and the exact path runs |
 | `STRATA_DS4_SPEC_GROUP` | half the window | the pipelined window's columns a group (v1.3.43); the default makes two groups of ceil(T / 2) |
 | `STRATA_DS4_WIN_COLS` | on | a window group's VRAM-resident experts in one gate/up and one down launch for all its columns instead of a launch a column (v1.3.43; bit-identical: `STRATA_DS4_WIN_COLS_CHECK=1` compares every 16th group with a launch a column); `0`: a launch a column |
 | `STRATA_GLM_CPU_MULTI` | on | a batched verify window's CPU-lane experts of a layer in one call for all its columns, a weight row decoded once for all of them (v1.3.43; bit-identical); `0`: a call a column |
