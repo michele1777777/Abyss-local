@@ -2978,8 +2978,8 @@ static int glm_pack_generate(const Options& o) {
     // conversations of STRATA_GLM_SLOT_MIN tokens or more (1024), files in STRATA_GLM_SLOT_DIR (default <pack>/slots,
     // emptied at start), at most STRATA_GLM_SLOT_GB on disk (16) and never below 8 GB free.  Pictures: a slot keeps
     // the print of its pictures (img_hash) and a prompt takes it back only with the same ones up to there - GLM-5.3 and
-    // DeepSeek V4.1; on the qwen35 path (M-RoPE: a picture's positions are not its tokens') a conversation with
-    // pictures is not set aside.  A conversation belongs to the API key it came with (GEN key
+    // DeepSeek V4.1, and the qwen35 path (its M-RoPE table comes from the prompt's pictures each request;
+    // STRATA_Q35_SLOT_PICTURES=0 keeps such a conversation out).  A conversation belongs to the API key it came with (GEN key
     // slot_ns=, the server's): another key's requests never take it back, nor continue it in the model.
     namespace sl = strata::program::slots;
     constexpr uint64_t kNoImages = sl::kNoPictures;   // img_hash() of a prefix without pictures
@@ -2992,6 +2992,13 @@ static int glm_pack_generate(const Options& o) {
     int64_t req_snap_at = 0;
     const auto env_num = [](const char* k, double d) { const char* v = getenv(k); return v ? std::atof(v) : d; };
     const bool q35_path = model.fast() && model.geometry().qwen35();
+    // qwen35 path: a conversation with pictures is set aside and taken back like GLM-5.3's and V4.1's - a slot holds
+    // the delta-net states and the attention caches' rows (rotated already); the M-RoPE table of the cells after it is
+    // rebuilt from the prompt's own pictures every request (glm_image_rows), the same as when the conversation goes on
+    // in the model, and the print of its pictures (img_hash) keeps another prompt's pictures from taking it back.
+    // STRATA_Q35_SLOT_PICTURES=0: the old rule (not set aside)
+    const bool q35_no_pic_slots = q35_path && getenv("STRATA_Q35_SLOT_PICTURES") != nullptr &&
+                                  std::atoi(getenv("STRATA_Q35_SLOT_PICTURES")) == 0;
     std::string q35_slot_why;
     const bool q35_slot_ok = q35_path && model.q35_slot_supported(q35_slot_why);
     // (MemT: one conversation in the model - a kept conversation's KV belongs to the memory it was read with)
@@ -3080,7 +3087,7 @@ static int glm_pack_generate(const Options& o) {
     }
     // the conversation in the model (its snapshot, snap_tokens) into a slot
     const auto slot_put = [&](const char* why) {
-        if (slot_max <= 0 || snap_in_slot || snap_tokens.size() < slot_min || (q35_path && snap_img_hash != kNoImages))
+        if (slot_max <= 0 || snap_in_slot || snap_tokens.size() < slot_min || (q35_no_pic_slots && snap_img_hash != kNoImages))
             return;
         const uint64_t hint = q35_path ? model.q35_slot_bytes((int64_t) snap_tokens.size()) : 0;
         if (slot_store.put(snap_tokens, snap_ns, snap_sess, why, hint, snap_img_hash)) snap_in_slot = true;
@@ -3088,7 +3095,7 @@ static int glm_pack_generate(const Options& o) {
     // the longest slot this prompt continues (this request's API key's), back in the model: the tokens it covers
     // (0: none)
     const auto slot_take = [&](const std::vector<int32_t>& prompt) -> size_t {
-        if (slot_max <= 0 || (q35_path && !cur_img_pos.empty())) return 0;
+        if (slot_max <= 0 || (q35_no_pic_slots && !cur_img_pos.empty())) return 0;
         std::vector<int32_t> t;
         bool failed = false;
         const size_t len = slot_store.take(prompt, req_ns, req_sess, t, failed,
@@ -3164,7 +3171,7 @@ static int glm_pack_generate(const Options& o) {
         size_t cover = in_model();
         // a kept slot that covers clearly more of the prompt (sl::slot_covers_more: STRATA_GLM_SLOT_MIN tokens more)
         // is taken back instead - the conversation in the model is set aside first, as for any other switch
-        if (cover > 0 && slot_max > 0 && !(q35_path && !cur_img_pos.empty())) {
+        if (cover > 0 && slot_max > 0 && !(q35_no_pic_slots && !cur_img_pos.empty())) {
             const size_t kept = slot_store.peek(prompt, req_ns, req_sess,
                                                 cur_img_pos.empty() ? sl::PrintAt{} : sl::PrintAt(img_hash));
             if (sl::slot_covers_more(cover, kept, slot_min)) {
