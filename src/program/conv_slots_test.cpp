@@ -175,11 +175,11 @@ int main() {
         CHECK(st.put(C, 0, 0, ""));
         CHECK(st.take(cat(B, seq(9, 4)), 0, 0, t, failed) == 0);
         CHECK(st.take(cat(A2, seq(9, 4)), 0, 0, t, failed) == A2.size() && m.live == A2);
-        st.finish();
+        st.finish();   // without keep the run's files leave with it
         size_t files = 0;
         for (const auto& de : fs::directory_iterator(root / "disk"))
-            if (de.path().extension() == ".bin") ++files;
-        CHECK(files == 2);
+            if (de.path().filename().string().rfind("slot-", 0) == 0) ++files;
+        CHECK(files == 0);
     }
 
     {   // the RAM tier: slots stay in RAM; over the cap the least recently used goes to disk and comes back
@@ -211,6 +211,10 @@ int main() {
         CHECK(st.put(D, 0, 0, "", 0));
         CHECK(st.take(cat(D, seq(9, 4)), 0, 0, t, failed) == D.size() && m.live == D);
         st.finish();
+        size_t files = 0;   // A and D went to disk; without keep nothing stays there
+        for (const auto& de : fs::directory_iterator(root / "ram"))
+            if (de.path().filename().string().rfind("slot-", 0) == 0) ++files;
+        CHECK(files == 0);
     }
 
     {   // keep: the conversations on disk when the engine ends, read back by the next start (namespaces kept)

@@ -415,12 +415,21 @@ public:
         return len;
     }
 
-    /// Every RAM slot to disk (keep: before the engine ends), then the writes finish.
+    /// Every RAM slot to disk (keep: before the engine ends), then the writes finish.  Without keep the files this
+    /// run wrote (the disk tier, or RAM slots over the cap) are removed as well: no conversation stays on disk
+    /// after the engine ends, not only until the next start empties the folder.
     void finish() {
         if (on() && cfg_.keep)
             for (size_t i = 0; i < slots_.size(); ++i)
                 if (slots_[i].ram != nullptr) spill(i);
         w_.finish();
+        if (on() && !cfg_.keep) {
+            namespace fs = std::filesystem;
+            std::error_code ec;
+            for (auto& s : slots_) s.path.clear();
+            for (const auto& de : fs::directory_iterator(cfg_.dir, ec))
+                if (de.path().filename().string().rfind("slot-", 0) == 0) fs::remove(de.path(), ec);
+        }
     }
 
 private:
