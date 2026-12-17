@@ -334,6 +334,9 @@ class Model:
             mm = np.memmap(p, dtype=np.uint8, mode="r")
             for t in g.tensors:
                 size = t.expected_bytes()
+                if t.type_name == "TQ1_0":   # (Loyal 6GB: the engine reads the same trits as PTQ1_0)
+                    raise ValueError(f"{p.name}: {t.name} is TQ1_0 - write a PTQ1_0 copy first (tools/tq1_repack.py "
+                                     f"--gguf {p.name} --out <stem>-PTQ1_0.gguf: the same values) and pack that")
                 if size is None or g.data_start + t.offset + size > mm.size:
                     raise ValueError(f"{p.name}: unsupported or truncated tensor {t.name}")
                 if t.name in self.where:
@@ -1090,12 +1093,15 @@ def main() -> int:
                             if "deepseek41.engram.file" in g.metadata else None)
     if eng_file is None and arch == "qwen4exp" and "-of-" in src.name:
         # Qwen4 from unsloth: shard 2 holds only the PLE table (per_layer_token_embd), which its repo also ships once as
-        # engram/<model>-engram-<type>.gguf_file - taken in place of a missing shard 2 when it is there
+        # engram/<model>-engram-<type>.gguf_file - taken in place of a missing shard 2 when it is there; ISTA-DASLab's
+        # GSQ-RCO builds ship no shard 2 at all, only ngram/<model>-ngram-<type>.gguf (setup takes the Q8_0)
         import re as _re
         m = _re.search(r"-(\d{5})-of-(\d{5})\.gguf$", src.name)
         if m and not all(src.with_name(src.name[:m.start()] + "-%05d-of-%05d.gguf" % (i, int(m.group(2)))).is_file()
                          for i in range(1, int(m.group(2)) + 1)):
             cands = sorted(src.parent.glob("*engram*.gguf*")) + sorted((src.parent.parent / "engram").glob("*engram*.gguf*"))
+            for d in (src.parent, src.parent / "ngram"):   # (beside shard 1, as setup links it, or the repo's folder)
+                cands += sorted(d.glob("*-ngram-Q8_0.gguf")) + sorted(d.glob("*-ngram-*.gguf"))
             if cands:
                 eng_file = str(cands[0])
     if eng_file:

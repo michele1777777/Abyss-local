@@ -9,6 +9,7 @@ engine's lib_dirs.  No GPU, no network.
 import contextlib
 import hashlib
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -346,6 +347,11 @@ class InkDSparkStep(unittest.TestCase):
             self.assertEqual(A.hf_file(repo, path), f"https://huggingface.co/{repo}/resolve/{m['revision']}/{path}")
         self.assertEqual(len({A.MODELS[k]["model_name"] for k in A.INK2M_KEYS}), len(A.INK2M_KEYS))
         self.assertNotIn("inkling2mini-abl", A.INK2M_IMAGES)   # (orcarouter's repo has no image encoder)
+        m = A.MODELS["inkling2mini-unbound"]   # (v1.3.256: its Q4_K_M too, 17.8 GB)
+        self.assertEqual(m["quants"], ("Q5_K_M", "Q4_K_M"))
+        (path, size, sha), = m["files_by_quant"]["Q4_K_M"]
+        self.assertEqual((path, size, len(sha)), ("Inkling-2-Mini-Unbound-v3.1-Q4_K_M.gguf", 17782517280, 64))
+        self.assertEqual(m["gb_by_quant"]["Q4_K_M"], 18)
 
     def test_cyber_and_dsflash_quants_are_pinned_at_the_repo_top_level(self):
         # (--model inkling2mini-cyber --quant AP-Q3_K_XL / Q6_K / Q8_0 and --model inkling2mini-dsflash [--quant Q6_K]:
@@ -412,13 +418,114 @@ class InkDSparkStep(unittest.TestCase):
             self.assertEqual(u.get("gb_by_quant", {}).get(quant, u["gb"]), -(-s1 // 10 ** 9))
         g = A.MODELS["qwen4-35b-ggml"]
         for quant in g["quants"]:
-            (path, size, sha), = g["files_by_quant"][quant]
-            self.assertEqual(path, "Qwen4-35B-A3B-%s.gguf" % quant)
-            self.assertEqual(g["prefix_tmpl"].format(q=quant), path[:-len("gguf")])
-            self.assertEqual(g.get("gb_by_quant", {}).get(quant, g["gb"]), -(-size // 10 ** 9))
+            files = g["files_by_quant"][quant]    # (three shards since ggml-org's 2026-12-07 upload)
+            self.assertEqual([f[0] for f in files], ["Qwen4-35B-A3B-%s-%05d-of-00003.gguf" % (quant, k) for k in (1, 2, 3)])
+            self.assertTrue(all(len(f[2]) == 64 for f in files))
+            self.assertTrue(files[0][0].startswith(g["prefix_tmpl"].format(q=quant)))
+            self.assertEqual(g.get("gb_by_quant", {}).get(quant, g["gb"]), -(-sum(f[1] for f in files) // 10 ** 9))
+        # unsloth's shard 1 replaced in place on 2026-12-07 (Qwen's new MTP block): the earlier bytes still accepted
+        for quant in u["quants"]:
+            (p1, s1, h1), _ = u["files_by_quant"][quant]
+            self.assertEqual(len(A.SUPERSEDED_SHA[h1]), 1)
+            self.assertNotEqual(A.SUPERSEDED_SHA[h1][0], h1)
         for m in (u, g):
             self.assertEqual(A.REVISIONS[m["repo"]], m["revision"])
             self.assertEqual(m["pack_args"], ["--fast"])
+
+    def test_the_qwen4_derivatives_are_pinned(self):
+        # (Dark-Frost-35B: unsloth's layout, shard 2 the table only; LangCohesive v3.7: one file, the table inside;
+        # both on the qwen4exp path: packed --fast, the Qwen4 drafter steps, a VRAM figure for DFlash 2's fit)
+        d = A.MODELS["dark-frost-35b"]
+        (p1, s1, h1), (p2, s2, h2) = d["files_by_quant"]["UD-IQ4_XS"]
+        self.assertEqual((p1, p2), ("UD-IQ4_XS/Dark-Frost-35B-UD-IQ4_XS-00001-of-00002.gguf",
+                                    "UD-IQ4_XS/Dark-Frost-35B-UD-IQ4_XS-00002-of-00002.gguf"))
+        self.assertEqual(d["gb"], -(-(s1 + s2) // 10 ** 9))
+        lc = A.MODELS["langcohesive-35b"]
+        ((p, s, h),) = lc["files_by_quant"]["Q4_K_M-Pro"]
+        self.assertTrue(p.startswith(lc["prefix_tmpl"].format(q="Q4_K_M-Pro")))
+        self.assertEqual(lc["gb"], -(-s // 10 ** 9))
+        for key, m in (("dark-frost-35b", d), ("langcohesive-35b", lc)):
+            self.assertIn(key, A.QWEN4_KEYS)
+            self.assertIn(key, A.QWEN4_MTP_IN_FILE)
+            self.assertEqual(A.REVISIONS[m["repo"]], m["revision"])
+            self.assertEqual(m["pack_args"], ["--fast"])
+            self.assertIn(m["quant"], A.QWEN4_VRAM_GB)
+            self.assertTrue(all(len(f[2]) == 64 for f in m["files_by_quant"][m["quant"]]))
+
+    def test_gsq_rco_takes_the_q8_table_and_its_mtp_block(self):
+        # (ISTA-DASLab's GSQ-RCO: shard 1 + the repo's ngram/ Q8_0 table in place of the shard 2 it never uploaded, the
+        # same table for every quant; the 12-07 MTP block in the file, setup's default drafter)
+        m = A.MODELS["qwen4-35b-gsq"]
+        self.assertEqual(A.REVISIONS[m["repo"]], m["revision"])
+        for q in m["quants"]:
+            (p1, s1, h1), (p2, s2, h2) = m["files_by_quant"][q]
+            self.assertEqual(p1, f"Qwen4-35B-A3B-GSQ-RCO-{q}-00001-of-00002.gguf")
+            self.assertEqual((p2, s2), ("ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf", 21760487616))
+            self.assertEqual(m.get("gb_by_quant", {}).get(q, m["gb"]), -(-(s1 + s2) // 10 ** 9))
+            self.assertIn(q, A.QWEN4_VRAM_GB)
+            self.assertTrue(len(h1) == len(h2) == 64)
+        self.assertIn("qwen4-35b-gsq", A.QWEN4_KEYS)
+        self.assertIn("qwen4-35b-gsq", A.QWEN4_MTP_IN_FILE)
+
+    def test_atomicchat_uncensored_pins_both_shards_and_merges_the_repair_lora(self):
+        # (AtomicChat's Qwen4-35B-A3B-Uncensored: shard 1 + shard 2 (the n-gram table alone) at the repo's top level, a
+        # pinned commit; the Repair LoRA merged into <quant>-repair/ unless --no-repair, which names the config apart)
+        m = A.MODELS["qwen4-35b-unc"]
+        self.assertEqual(A.REVISIONS[m["repo"]], m["revision"])
+        self.assertEqual(m["quant"], "AD-IQ4_XS")
+        for q in m["quants"]:
+            (p1, s1, h1), (p2, s2, h2) = m["files_by_quant"][q]
+            self.assertEqual(p1, f"Qwen4-35B-A3B-Uncensored-{q}-00001-of-00002.gguf")
+            self.assertEqual(p2, f"Qwen4-35B-A3B-Uncensored-{q}-00002-of-00002.gguf")
+            self.assertEqual(m.get("gb_by_quant", {}).get(q, m["gb"]), -(-(s1 + s2) // 10 ** 9))
+            self.assertIn(q, A.QWEN4_VRAM_GB)
+            self.assertTrue(len(h1) == len(h2) == 64)
+        path, size, sha = m["repair_lora"]
+        self.assertEqual((path, size, len(sha)), ("Qwen4-35B-A3B-Uncensored-Repair-LoRA.gguf", 4006208, 64))
+        self.assertIn("qwen4-35b-unc", A.QWEN4_KEYS)
+        self.assertIn("qwen4-35b-unc", A.QWEN4_MTP_IN_FILE)
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(A, "fetch_files") as ff, \
+                mock.patch.object(A.S, "run") as run, mock.patch.object(A.S, "check_shards"), \
+                mock.patch.object(A.S, "ok"):
+            mdir = Path(d) / "models" / m["repo"] / "AD-IQ3_S"
+            mdir.mkdir(parents=True)
+            files = list(m["files_by_quant"]["AD-IQ3_S"])
+            (mdir / files[1][0]).write_bytes(b"t")
+            run.side_effect = lambda cmd, **k: Path(cmd[4]).write_bytes(b"merged")
+            rdir, got = A.repair_step(Namespace(), Path(d), m, mdir, files)
+            self.assertEqual(rdir, mdir.with_name("AD-IQ3_S-repair"))
+            self.assertEqual(ff.call_args[0][2], [(m["repo"], mdir, [m["repair_lora"]])])
+            self.assertEqual(Path(run.call_args[0][0][1]).name, "q4_lora_merge.py")
+            self.assertEqual((rdir / files[0][0]).read_bytes(), b"merged")
+            self.assertTrue(os.path.samefile(rdir / files[1][0], mdir / files[1][0]))
+            self.assertEqual([f[0] for f in got], [files[0][0], files[1][0]])
+            A.repair_step(Namespace(), Path(d), m, mdir, files)
+            self.assertEqual(run.call_count, 1)   # (merged once)
+
+    def test_an_earlier_upload_is_kept_with_a_note(self):
+        # (a file the repo replaced in place, downloaded before: kept with a warning, read once, not read again on the
+        # next run; other bytes of the right size still stop setup)
+        old_body, new_body = b"o" * 100, b"n" * 100
+        old, new = hashlib.sha256(old_body).hexdigest(), hashlib.sha256(new_body).hexdigest()
+        a = Namespace(download_model=True, yes=True)
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(A.SUPERSEDED_SHA, {new: (old,)}), \
+                mock.patch.object(A.S, "say"), mock.patch.object(A.S, "ok"), mock.patch.object(A.S, "check_shards"), \
+                mock.patch.object(A.S, "download"):
+            f = Path(d) / "m.gguf"
+            f.write_bytes(old_body)
+            groups = [("r/x", Path(d), [("q/m.gguf", 100, new)])]
+            for _ in range(2):
+                with mock.patch.object(A.S, "warn") as w, mock.patch.object(A, "sha256_of", wraps=A.sha256_of) as h:
+                    A.fetch_files(a, Path(d), groups)
+                    self.assertEqual(w.call_count, 1)
+                reads = h.call_count
+            self.assertEqual(reads, 0)    # (the second run: the mark)
+            os.utime(f, (1, 1))
+            f.write_bytes(b"y" * 100)
+            for m in Path(d).glob("*.sha256"):
+                m.unlink()
+            with mock.patch.object(A.S, "warn"), self.assertRaises(SystemExit):
+                A.fetch_files(a, Path(d), groups)
 
     def test_huihuis_two_files_are_pinned_in_their_folders(self):
         # (--model inkling2mini-huihui / -huihui-gsq: one repo, a file in its ggml-org / GSQ-RCO folder each, at one
@@ -657,10 +764,16 @@ class DFlashQ4Step(unittest.TestCase):
         self.cfg.write_text(json.dumps({"env": {}}), encoding="utf-8")
         self.assertEqual(self.run_step(gpus=small, dflash=True)["STRATA_Q4X_DFLASH"], str(self.dst))
 
-    def test_nvidia_only_and_one_gpu(self):
-        self.assertNotIn("STRATA_Q4X_DFLASH", self.run_step(backend="hip"))
+    def test_an_amd_card_with_its_own_vram_and_one_gpu(self):
+        # (v1.3.256, issue #71: an AMD card's VRAM - an R9700 - takes it too; an APU's shared memory does not, nor a
+        # layer split, nor another backend)
+        apu = [{"index": 0, "vram_gb": 96.0, "arch": "gfx1151", "name": "AMD Radeon 8060S"}]
+        self.assertNotIn("STRATA_Q4X_DFLASH", self.run_step(backend="hip", gpus=apu))
         self.assertNotIn("STRATA_Q4X_DFLASH", self.run_step(gpus=self.gpu * 2))
+        self.assertNotIn("STRATA_Q4X_DFLASH", self.run_step(backend="vulkan"))
         self.assertFalse(self.dst.exists())
+        r9700 = [{"index": 0, "vram_gb": 31.86, "arch": "gfx1201", "name": "AMD Radeon AI PRO R9700"}]
+        self.assertEqual(self.run_step(backend="hip", gpus=r9700)["STRATA_Q4X_DFLASH"], str(self.dst))
 
     def test_no_dflash_takes_it_out(self):
         self.run_step()
@@ -729,6 +842,20 @@ class MtpQ4Step(unittest.TestCase):
         on, env = self.run_step(no_mtp=True)
         self.assertFalse(on)
         self.assertNotIn("STRATA_Q4X_MTP", env)
+
+    def test_dark_frost_takes_its_mtp_block_by_default(self):
+        # (Dark-Frost-35B carries Qwen's 12-07 MTP block: faster than DFlash 2 there on code and Japanese)
+        on, env = self.run_step(model="dark-frost-35b", quant="UD-IQ4_XS")
+        self.assertTrue(on)
+        self.assertEqual(env["STRATA_Q4X_MTP"], "1")
+        self.assertNotIn("STRATA_Q4X_DFLASH", env)
+        self.assertFalse(self.run_step(model="dark-frost-35b", quant="UD-IQ4_XS", no_mtp=True)[0])
+
+    def test_langcohesive_keeps_dflash_unless_asked(self):
+        on, env = self.run_step(model="langcohesive-35b", quant="Q4_K_M-Pro")
+        self.assertFalse(on)
+        self.assertEqual(env["STRATA_Q4X_DFLASH"], "/x/d.gguf")
+        self.assertTrue(self.run_step(model="langcohesive-35b", quant="Q4_K_M-Pro", mtp=True)[0])
 
     def test_ggml_files_have_no_block(self):
         on, env = self.run_step(model="qwen4-35b-ggml", mtp=True)
@@ -882,6 +1009,88 @@ class BonsaiAllInVram(unittest.TestCase):
         self.assertTrue("Ternary-Bonsai-2.5-27B-PTQ1_0-mtp.gguf".startswith(m["prefix_tmpl"].format(q="PTQ1_0")))
         self.assertTrue("Ternary-Bonsai-2.5-27B-Q2_0.gguf".startswith(m["prefix_tmpl"].format(q="Q2_0")))
         self.assertFalse("Ternary-Bonsai-2.5-27B-Q2_0.gguf".startswith(m["prefix_tmpl"].format(q="PTQ1_0")))
+
+
+class LoyalAllInVram(unittest.TestCase):
+    """--model loyal6gb (LoyalAI's Loyal 6GB): the file pinned by commit, size and SHA-256; its VRAM table; the TQ1_0 file
+    rewritten as PTQ1_0 beside it before the pack; Qwen3.8-27B's NextN block borrowed (the file has none)."""
+    KEY = "loyal6gb"
+
+    def test_the_file(self):
+        m = A.MODELS[self.KEY]
+        self.assertEqual(m["repo"], "LoyalAI/loyal-6gb")
+        self.assertEqual(A.REVISIONS[m["repo"]], "0508997ee518ecf7372cddf59200c83a694ab27f")
+        self.assertEqual(m["files_by_quant"]["TQ1_0"], (("loyal-6gb.gguf", 6163839520,
+                                                          "fd6c4ab8bad7bd626b70c14fe139818b2501c54ced96130672afc01aed8ec079"),))
+        self.assertIn("/0508997ee518ecf7372cddf59200c83a694ab27f/", A.hf_file(m["repo"], "loyal-6gb.gguf"))
+        self.assertTrue(m["tq1_repack"] and m["text_only"])
+        self.assertTrue("loyal-6gb.gguf".startswith(m["prefix_tmpl"].format(q="TQ1_0")))
+
+    def test_the_repacked_name(self):
+        self.assertEqual(A.tq1_repack_name(Path("/m/loyal-6gb.gguf")), Path("/m/loyal-6gb-PTQ1_0.gguf"))
+
+    def test_the_borrowed_draft_block(self):
+        repo, path, size, sha = A.MODELS[self.KEY]["mtp_borrow"]
+        self.assertEqual((repo, path, size), ("unsloth/Qwen3.8-27B-GGUF", "MTP/mtp-Qwen3.8-27B-Q4_0.gguf", 1369590656))
+        self.assertEqual(len(sha), 64)
+
+    def test_the_context_a_gpu_holds(self):
+        f = A.dense_context
+        self.assertEqual(f(self.KEY, 7.6, 65536), 8192)
+        self.assertEqual(f(self.KEY, 15.6, 131072), 131072)
+        self.assertIsNone(f(self.KEY, 5.9, 8192))
+
+    def test_the_repack_step_runs_once(self):
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / "loyal-6gb.gguf"
+            src.write_bytes(b"x")
+            ran = []
+            with mock.patch.object(A.S, "run", side_effect=lambda cmd, **k: (ran.append(cmd), A.tq1_repack_name(src).write_bytes(b"y"))), \
+                    mock.patch.object(A.S, "say"), mock.patch.object(A.S, "ok"):
+                self.assertEqual(A.tq1_repack_step(src), A.tq1_repack_name(src))
+                self.assertEqual(A.tq1_repack_step(src), A.tq1_repack_name(src))
+            self.assertEqual(len(ran), 1)
+            self.assertIn("tq1_repack.py", str(ran[0][1]))
+
+
+class LoyalChips(unittest.TestCase):
+    """--model loyal6gb-chips (Kujirachan's Loyal 6GB CHiPS-Abliterated): both files pinned by commit, size and SHA-256,
+    set up as loyal6gb (rewritten as PTQ1_0, Qwen3.8-27B's NextN block borrowed, its VRAM table)."""
+    KEY = "loyal6gb-chips"
+
+    def test_the_files(self):
+        m = A.MODELS[self.KEY]
+        self.assertEqual(A.REVISIONS[m["repo"]], "69fc5ea82026bcd211b42d9d2c97cc979a1b9c2c")
+        self.assertEqual(m["quants"], ("TQ1_0", "Q8_0-edits"))
+        self.assertEqual([f[:2] for q in m["quants"] for f in m["files_by_quant"][q]],
+                         [("loyal-6gb-CHiPS-Abliterated.gguf", 6163839520),
+                          ("loyal-6gb-CHiPS-Abliterated-Q8_0-edits.gguf", 6373677600)])
+        for q in m["quants"]:
+            self.assertTrue(m["files_by_quant"][q][0][0].startswith(m["prefix_tmpl"].format(q=q)))
+        self.assertIn("/69fc5ea82026bcd211b42d9d2c97cc979a1b9c2c/", A.hf_file(m["repo"], "loyal-6gb-CHiPS-Abliterated.gguf"))
+
+    def test_set_up_as_loyal6gb(self):
+        m, base = A.MODELS[self.KEY], A.MODELS["loyal6gb"]
+        for k in ("tq1_repack", "mtp_borrow", "text_only", "vram_ctx", "ffn_gb", "sampling", "gpu_min", "ram_min"):
+            self.assertEqual(m[k], base[k], k)
+        self.assertEqual(A.dense_context(self.KEY, 7.6, 65536), 8192)
+
+    def test_the_borrowed_block_is_linked_from_another_model(self):
+        repo, path, _, _ = A.MODELS[self.KEY]["mtp_borrow"]
+        with tempfile.TemporaryDirectory() as d:
+            models = Path(d) / "models"
+            old = models / "LoyalAI" / "loyal-6gb" / "TQ1_0" / path
+            old.parent.mkdir(parents=True)
+            old.write_bytes(b"abc")
+            sha = hashlib.sha256(b"abc").hexdigest()
+            st = old.stat()
+            old.with_name(old.name + ".sha256").write_text(f"{sha} {st.st_size} {int(st.st_mtime)}")
+            mdir = models / "Kujirachan" / "Loyal-6GB-CHiPS-Abliterated-GGUF" / "Q8_0-edits"
+            a = mock.Mock(download_model=False, yes=True)
+            with mock.patch.object(A.S, "download") as dl, mock.patch.object(A.S, "say"), mock.patch.object(A.S, "ok"):
+                got = A.side_file(a, repo, path, mdir, "block", (path, 3, sha))
+            dl.assert_not_called()
+            self.assertTrue(os.path.samefile(got, old))
 
 
 class DenseAllInVram(unittest.TestCase):
@@ -2341,6 +2550,44 @@ class Gemma4(unittest.TestCase):
         self.assertIn("Gemma 4 runs on NVIDIA GPUs only", fail.call_args.args[0])
 
 
+class Qwen4Vision(unittest.TestCase):
+    """Qwen4-35B-A3B's images: unsloth's mmproj-BF16.gguf pinned (the commit abyss-vision was checked against), set up
+    through vision_ink_step with prep qwen3vl_merger, kept once in unsloth's folder for every Qwen4 key."""
+
+    def test_the_pinned_file(self):
+        m = A.QWEN4_MMPROJ
+        self.assertEqual((m["repo"], m["revision"]),
+                         ("unsloth/Qwen4-35B-A3B-GGUF", "252c8a4e6592fd0e6e9a603f0230eb55eddcbe5c"))
+        self.assertEqual(m["file"], ("mmproj-BF16.gguf", 902822144,
+                                     "db3ccef727493272bd338ca87a3e186caaf5fe442118de1c561f7e07ac15a70e"))
+
+    def test_named_with_its_prep(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            exe = d / "build" / "abyss"
+            exe.parent.mkdir()
+            exe.write_text("")
+            exe.with_name("abyss-vision").write_text("")
+            cfg = d / "abyss-qwen4-35b-q4_k_xl.json"
+            cfg.write_text(json.dumps({"exe": str(exe)}), encoding="utf-8")
+            urls = []
+
+            def fetch(url, dst, name):
+                urls.append(url)
+                Path(dst).write_bytes(b"\0" * 16)
+            a = Namespace(no_vision=False, yes=True, download_model=True)
+            pin = {**A.QWEN4_MMPROJ, "file": ("mmproj-BF16.gguf", 16, "0" * 64)}
+            with mock.patch.object(A.S, "download", side_effect=fetch), mock.patch.object(A, "verified", return_value=True), \
+                    mock.patch.object(A.S, "step"), mock.patch.object(A.S, "ok"), mock.patch.object(A.S, "say"), \
+                    mock.patch.object(A.S, "fail", side_effect=SystemExit):
+                A.vision_ink_step(a, d / "data", d / "q.gguf", cfg, [{"index": 0}], "cuda", pin, "qwen3vl_merger")
+            v = json.loads(cfg.read_text(encoding="utf-8"))["vision"]
+            self.assertEqual(urls, ["https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF/resolve/"
+                                    "252c8a4e6592fd0e6e9a603f0230eb55eddcbe5c/mmproj-BF16.gguf"])
+            self.assertEqual(v["prep"], "qwen3vl_merger")
+            self.assertEqual(v["mmproj"], str(d / "data" / "models" / "unsloth" / "Qwen4-35B-A3B-GGUF" / "mmproj-BF16.gguf"))
+
+
 class InklingMiniVision(unittest.TestCase):
     """vision_ink_step (Inkling 2 Mini's images): ggml-org's BF16 mmproj at the pinned commit (size and SHA-256 fixed),
     downloaded once into the repo's folder and named in the config's "vision" (prep inkling2v); nothing on AMD, with two
@@ -2512,6 +2759,42 @@ class GatedRepo(unittest.TestCase):
                 A.fetch_files(Namespace(download_model=False, yes=False), Path(d), groups)
             ask.assert_not_called()
             self.assertTrue((mdir / "m.gguf.done").exists())
+
+
+class UncensorStep(unittest.TestCase):
+    """--uncensor: the shipped edit for the model's base (1017 / 1214) into the config; --no-uncensor takes it out."""
+
+    def run_step(self, model, cfg, on=True):
+        with mock.patch.object(A.S, "ok"), mock.patch.object(A.S, "warn") as warn:
+            A.uncensor_step(Namespace(model=model, uncensor=on, no_uncensor=not on), cfg)
+        return json.loads(cfg.read_text(encoding="utf-8")), warn
+
+    def test_files_shipped(self):
+        for f in set(A.ABL_FILES.values()):
+            p = A.ROOT / "data" / "abl" / f
+            self.assertTrue(p.is_file(), p)
+            self.assertEqual(p.read_bytes()[:4], b"ABL2")
+
+    def test_base_picks_file_and_off_removes(self):
+        with tempfile.TemporaryDirectory() as d:
+            cfg = Path(d) / "abyss-x.json"
+            for model, f in (("v41", "dsv41-1017.abl"), ("v41-1214", "dsv41-1214.abl"), ("v41-1214-maya", "dsv41-1214.abl")):
+                cfg.write_text(json.dumps({"exe": "e", "args": []}), encoding="utf-8")
+                c, _ = self.run_step(model, cfg)
+                self.assertEqual(Path(c["uncensor"]).name, f)
+                self.assertEqual(c["exe"], "e")
+                c, _ = self.run_step(model, cfg, on=False)
+                self.assertNotIn("uncensor", c)
+
+    def test_other_models_left_alone(self):
+        with tempfile.TemporaryDirectory() as d:
+            cfg = Path(d) / "abyss-x.json"
+            for model in ("v41-1214-abl", "v4", "qwen4-35b"):
+                cfg.write_text(json.dumps({"exe": "e"}), encoding="utf-8")
+                c, warn = self.run_step(model, cfg)
+                self.assertNotIn("uncensor", c)
+                warn.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()

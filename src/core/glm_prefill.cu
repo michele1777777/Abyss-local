@@ -3887,13 +3887,9 @@ bool Glm5Model::prefill_half(int64_t p0, int T, std::string& err, const int32_t*
         cudaMemcpyAsync(Q.ipos, hs.data() + (size_t) tn * 4, (size_t) tn * IH * sizeof(int32_t), cudaMemcpyHostToDevice, s);
         sgemm_bf16((const uint16_t*) Ly.q4_ik.q, ID, E, xs, E, Q.kraw, ID, tn, 1.0f);
         const k::QsaIndexerBuffers ib{Ly.q4_tail, Ly.q4_dead, Ly.q4_pooled, Ly.q4_bpos};
-        // STRATA_Q4X_QSA_BATCH (default on for CUDA, off on HIP): the sub-batch's indexer keys in two launches, not
-        // one a row, and below a group's attention in one launch, not two a row; the same bytes either way
-#if defined(STRATA_USE_HIP)
-        static const bool qsa_batch = [] { const char* v = getenv("STRATA_Q4X_QSA_BATCH"); return v != nullptr && std::atoi(v) != 0; }();
-#else
+        // STRATA_Q4X_QSA_BATCH (default on; on HIP from v1.3.263, #72): the sub-batch's indexer keys in two launches,
+        // not one a row, and below a group's attention in one launch, not two a row; the same bytes either way
         static const bool qsa_batch = [] { const char* v = getenv("STRATA_Q4X_QSA_BATCH"); return v == nullptr || std::atoi(v) != 0; }();
-#endif
         if (qsa_batch)
             k::indexer_key_append_rows(Q.kraw, ID, pt0, tn, 0, Ly.q4_ikn, g.norm_eps, ib, sh, F->q4_cos, F->q4_sin,
                                        (void*) s);
@@ -3915,8 +3911,11 @@ bool Glm5Model::prefill_half(int64_t p0, int T, std::string& err, const int32_t*
         for (int r0 = 0; r0 < ns; r0 += G) {
             const int ng = std::min(G, ns - r0);
             const int32_t* st = Q.steps + (size_t) (nd + r0) * 4;
+            // (#72, sh-Tx2Lym) only the blocks the group's rows reach: the launch went over every block of the
+            // context, ~85% of them returning at once at 256K (the same scores: past the reach nothing was written)
+            const int64_t reach = (pt0 + nd + r0 + ng) / sh.idx_block + 1;
             k::qsa_block_scores(Ly.q4_pooled, Ly.q4_dead, iq + (size_t) r0 * IH * ID, st, ng, F->q4_max_blocks, sh,
-                                F->q4_pf_scores, (void*) s);
+                                F->q4_pf_scores, (void*) s, reach);
             k::qsa_block_topk(F->q4_pf_scores, st, ng, F->q4_max_blocks, F->q4_cap, sh, F->q4_pf_ids, (void*) s);
             // the group's rows at once, each over its own selection read in place (else a row at a time through a
             // gathered copy)
@@ -4033,8 +4032,14 @@ bool Glm5Model::prefill_half(int64_t p0, int T, std::string& err, const int32_t*
         cudaSetDevice(dev_);
         for (;;) {
             const int k = rnext.fetch_add(1);
+            // (k >= KL: the slot's last reader, k - KL, has landed too - copied alone is not enough: a layer's skip
+            // or groups_end moves copied past predicted experts never routed while their reads are still in flight,
+            // and a reader for k then read into the same slot at once; landing first, the older read's land_seq
+            // overwrote k's and landed never passed k - a prompt that waited for ever, the GPU idle (gfx1151, 1214
+            // GSQ-RCO IQ1_M, STRATA_GLM_DISK_READERS=8, 2K prompt), and the slot's bytes two experts' mixed)
             for (int spin = 0; dq.n.load(std::memory_order_acquire) <= k ||
-                               (k >= KL && dq.copied.load(std::memory_order_acquire) < k - KL + 1);
+                               (k >= KL && (dq.copied.load(std::memory_order_acquire) < k - KL + 1 ||
+                                            dq.landed.load(std::memory_order_acquire) < k - KL + 1));
                  ++spin) {
                 if (dq.stop.load()) return;
                 if (spin < 1024) std::this_thread::yield();

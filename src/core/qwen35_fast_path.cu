@@ -474,7 +474,7 @@ bool Glm5Model::qwen35_alloc(std::string& err) {
     const char* dfl_env = getenv("STRATA_Q4X_DFLASH");
     const bool dfl_set = dfl_env != nullptr && dfl_env[0] != '\0';
     if (g.q4x && dfl_set && getenv("STRATA_Q4X_MTP") != nullptr && getenv("STRATA_Q4X_MTP")[0] != '\0')
-        std::fprintf(stderr, "qwen4exp: STRATA_Q4X_DFLASH is set - the MTP layer (STRATA_Q4X_MTP) is not loaded\n");
+        std::fprintf(stderr, "qwen4exp: STRATA_Q4X_DFLASH is set - the MTP layer (STRATA_Q4X_MTP) is loaded only if DFlash 2 is refused\n");
     if (g.q4x && !dfl_set && q4d_ == nullptr && l1_ == g.n_layers && getenv("STRATA_Q4X_MTP") != nullptr && getenv("STRATA_Q4X_MTP")[0] != '\0' &&
         !strata::core::env_on("STRATA_GLM_NO_MTP") && !q4x_mtp_load(getenv("STRATA_Q4X_MTP"), err)) {
         // (refused before it allocated anything - a model its files do not fit: run without the drafter)
@@ -527,9 +527,8 @@ bool Glm5Model::q4x_qsa_setup(std::string& err) {
     dm(&F->q4_pos, 256);
     dm(&F->q4_pf_scores, (size_t) FastState::kQ4Grp * F->q4_max_blocks * 4);
     dm(&F->q4_pf_ids, (size_t) FastState::kQ4Grp * F->q4_cap * 4);
-#if !defined(STRATA_USE_HIP)
+    // (#72: on HIP too - without it STRATA_Q4X_QSA_BATCH=1 fell back to a row at a time, silently)
     dm(&F->q4_pf_part, q35::attn_rows_part_floats(FastState::kQ4Grp, g.n_head, g.head_dim, F->q4_cap) * 4);
-#endif
     ok = ok && cudaHostAlloc((void**) &F->q4_step_h, 64, cudaHostAllocDefault) == cudaSuccess &&
          cudaHostAlloc((void**) &F->q4_pos_h, 256, cudaHostAllocDefault) == cudaSuccess;
     if (!ok) {
@@ -2689,12 +2688,11 @@ bool Glm5Model::fast_q4x_layers(int64_t p, std::string& err) {
 
 // ---- images on qwen35 / qwen35moe (Qwen3.8-27B, Ornith): the image rows replace the <|image_pad|> embeddings
 // (set_image_rows) and the attention layers rotate with the cells' M-RoPE positions (set_mrope).  The delta-net
-// layers take no positions.  qwen4exp: Qwen4-35B-A3B (its PLE hash constants in the GGUF) takes them too - the
-// prompt embedding swaps the rows in, the rope and QSA kernels read the M-RoPE table (QSA goes dense while it is
-// set), the PLE n-grams see the <|image_pad|> ids, the drafters' guesses are verified as ever; checked with
-// unsloth's mmproj-BF16 on an RTX 4090 (shapes, colours, positions, text, a follow-up turn), not against a
-// reference's logits.  STRATA_Q4X_IMAGES=0 refuses them.  Qwen3.8-Flash-Next (no vision tower) stays out;
-// Laguna has no vision tower.
+// layers take no positions.  qwen4exp (Qwen4-35B-A3B): the same table reaches its QSA indexer too - the queries
+// rotate with their cells' (t, h, w), a compressed key with its block's first cell's (native_qsa_indexer.cu) - and
+// the n-gram (PLE) table hashes an image cell as <|image_pad|> 248056, as HF's input_ids do; Laguna has no vision tower.
+// (local) STRATA_Q4X_IMAGES=0 refuses pictures on Qwen4-35B-A3B; Qwen3.8-Flash-Next (no PLE hash constants, no
+// vision tower) stays out.
 bool Glm5Model::images_ok(std::string& why) const {
     if (g_.v41 || (!g_.qwen35() && !g_.dsv4())) return true;   // (GLM-5.3's and V4.1's paths: their own rules)
     if (g_.q4x) {

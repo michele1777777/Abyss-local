@@ -6,6 +6,19 @@
     ./setup-deepseek.sh --quant 32G96G       zephel01's V4 0731 GGUFs: 16G64G, 32G64G or 32G96G (the PC size)
     ./setup-deepseek.sh --model v41          DeepSeek V4.1 Flash 1017: zephel01's LDLQ GGUF for a 32 GB GPU + 96 GB RAM
                                              (--quant 132G, the default: speed; --quant 139G: quality)
+    ./setup-deepseek.sh --model v41-1214     DeepSeek V4.1 Flash 1214: zephel01's LDLQ GGUF made from DeepSeek's weights
+                                             (--quant 132G, the default: speed; --quant 139G: quality; --dspark; BETA)
+    ./setup-deepseek.sh --model v41-1214-gsq DeepSeek V4.1 Flash 1214: AtomicChat's GSQ-RCO IQ1_M (231 GB, 121 GB without the
+                                             Engram table read from the SSD; --quant IQ2_XXS / IQ2_XS / Q2_K-Fast;
+                                             --dspark: Lucebox's 1214 DSpark drafter, BETA)
+    ./setup-deepseek.sh --model v41-1214-ud  DeepSeek V4.1 Flash 1214: unsloth's UD-IQ1_M (250 GB, 140 GB without the Engram
+                                             table; --quant UD-IQ1_S / UD-IQ2_XXS; --dspark as above, BETA)
+    ./setup-deepseek.sh --model v41-1214-abl DeepSeek V4.1 Flash 1214 abliterated: orcarouter's Mix-128G (225 GB, 114 GB
+                                             without the Engram table; gated - accept the terms first; --dspark, BETA)
+    ./setup-deepseek.sh --model v41-1214-atomic  DeepSeek V4.1 Flash 1214: AtomicChat's Atomic-IQ2_XXS (214 GB, 149 GB
+                                             without the Engram table; --quant AD-IQ1_M; --dspark, BETA)
+    ./setup-deepseek.sh --model v41-1214-maya    DeepSeek V4.1 Flash 1214: peasantsmith's Maya-XS (278 GB, 117 GB without
+                                             the Engram table; --quant Maya-S; --dspark, BETA)
     ./setup-deepseek.sh --model ornith       Ornith-1.5-122B, zephel01's IQ3_XXS-B for a 16 GB GPU + 64 GB RAM
                                              (--quant 24G64G: the IQ4_XS file for a 24-32 GB GPU + 64 GB RAM)
     ./setup-deepseek.sh --model ornith35     Ornith-1.5-35B-A3B, the official Q4_K_M for an 8-16 GB GPU + 32 GB RAM
@@ -13,7 +26,17 @@
                                              its UD-Q4_K_XL (22.7 GB; --quant UD-IQ3_XXS: 13.6 GB for a 16 GB GPU)
     ./setup-deepseek.sh --model qwen4-35b    Qwen4-35B-A3B (BETA), unsloth's UD-Q4_K_XL (24.7 GB + the 11.5 GB n-gram table read
                                              from the SSD; ~25 GB of VRAM; --quant UD-IQ2_XXS: 11.9 GB + the table, ~12 GB)
-    ./setup-deepseek.sh --model qwen4-35b-ggml  Qwen4-35B-A3B (BETA), ggml-org's Q4_K_M (36.0 GB, the table inside; --quant Q8_0)
+    ./setup-deepseek.sh --model qwen4-35b-ggml  Qwen4-35B-A3B (BETA), ggml-org's Q4_K_M (32.9 GB, 3 shards, the table inside; --quant Q8_0)
+    ./setup-deepseek.sh --model dark-frost-35b  Dark-Frost-35B (Blackfrost-AI's Qwen4-35B-A3B derivative, experimental; agree to the
+                                             repo's terms on Hugging Face first): UD-IQ4_XS (20.5 GB + the 11.5 GB table; MTP drafts)
+    ./setup-deepseek.sh --model langcohesive-35b  Qwen4-35B-A3B-LangCohesive-v3.7 (pentacoxian-dev): Q4_K_M-Pro (36.6 GB, the table inside)
+    ./setup-deepseek.sh --model qwen4-35b-gsq  Qwen4-35B-A3B, ISTA-DASLab's GSQ-RCO IQ3_XXS (15.5 GB + the 21.8 GB Q8_0 n-gram
+                                             table; --quant IQ2_S: 13.4 GB, IQ3_S: 16.6 GB; MTP drafts)
+    ./setup-deepseek.sh --model qwen4-35b-ja  Qwen4-35B-A3B-ja-clean (skillbridge's: answers that stay in Japanese) over
+                                             unsloth's UD-Q4_K_XL (13 GB of its shards + qwen4-35b's files; --quant UD-IQ2_XXS)
+    ./setup-deepseek.sh --model qwen4-35b-unc  Qwen4-35B-A3B Uncensored (AtomicChat's, refusals edited out by its maker),
+                                             its AD-IQ4_XS (22.6 GB + the 12.8 GB n-gram table; --quant AD-IQ3_S / AD-IQ2_XXS /
+                                             AD-Q4_K_M: 19.6 / 11.6 / 24.5 GB) with its Repair LoRA merged (--no-repair: without)
     ./setup-deepseek.sh --model laguna       Laguna-S-2.1 (poolside, 118B-A8B), unsloth's UD-IQ4_XS for a 16-32 GB GPU + 64 GB RAM
     ./setup-deepseek.sh --model inkling2mini  Inkling 2 Mini (Thinking Machines, 128x1.8B looped MoE), unsloth's UD-Q4_K_XL
                                              for a 12-32 GB GPU + 32 GB RAM (--quant UD-IQ3_XXS: the 11.7 GB file for an
@@ -29,7 +52,7 @@
                                              Cyber), its IQ4_NL (17.6 GB; --quant AP-Q3_K_XL / Q6_K / Q8_0: 13.6 /
                                              24.7 / 27.8 GB); images too
     ./setup-deepseek.sh --model inkling2mini-unbound  the same model with refusals removed and less looping (nokeepai's
-                                             Unbound v3.1), its Q5_K_M (20.1 GB); images too
+                                             Unbound v3.1), its Q5_K_M (20.1 GB; --quant Q4_K_M: 17.8 GB); images too
     ./setup-deepseek.sh --model inkling2mini-huihui  the same model abliterated by huihui-ai, its IQ4_NL (17.6 GB); images too
     ./setup-deepseek.sh --model inkling2mini-huihui-gsq  the same over ISTA-DASLab's GSQ-RCO IQ3_S (11.4 GB) for a 12-16 GB
                                              GPU; images too
@@ -53,6 +76,10 @@
     ./setup-deepseek.sh --model qwen38-27b-cyber  Qwen3.8-27B-Uncensored-Cyber (philbert440's, refusals removed by its
                                              maker): its Q4_K_M (19.0 GB; --quant Q8_0: 28.6 GB) + its NextN file; text only
     ./setup-deepseek.sh --model bonsai27b    Ternary Bonsai 2.5 27B (prism-ml, ternary Qwen3.8-27B, BETA): PTQ1_0 6.2 GB for an 8 GB+ GPU
+    ./setup-deepseek.sh --model loyal6gb     Loyal 6GB (LoyalAI, ternary Qwen3.8-27B, BETA): its 6.2 GB file for an 8 GB+ GPU
+    ./setup-deepseek.sh --model loyal6gb-chips  Loyal 6GB CHiPS-Abliterated (Kujirachan's, refusals reduced, BETA): the
+                                             same-size 6.2 GB file (--quant Q8_0-edits: the edited tensors as Q8_0)
+                                             (rewritten once as PTQ1_0) + Qwen3.8-27B's NextN block (unsloth's, 1.4 GB)
     ./setup-deepseek.sh --model qwen35-9b-qsa  Qwen3.5-9B QSA (dense, zephel01's Q4_K_M with a QSA indexer) for an 11 GB+ GPU
     ./setup-deepseek.sh --model ornith-9b-qsa  Ornith-1.5-9B QSA (dense, zephel01's Q4_K_M with a QSA indexer) for an 11 GB+ GPU
     ./setup-deepseek.sh --model mimo-9b     MiMo-V2.6-Distill-Qwen-9B (dense, bartowski's Q4_K_M) for an 11 GB+ GPU
@@ -97,7 +124,8 @@
     ./setup-deepseek.sh --model qwen38-27b   sets up Qwen3.8-27B's DFlash 2 drafter (1.14 GB) too where it fits in VRAM
                                              (a 24 GB+ GPU at UD-Q4_K_XL): faster code / reasoning (--no-dflash: off)
     ./setup-deepseek.sh --model qwen4-35b    sets up RadixArk's DFlash 2 drafter (0.79 GB) too where it fits in VRAM
-                                             (NVIDIA): code +24-61%, Japanese about even (--no-dflash: off)
+                                             (NVIDIA, or an AMD card with its own VRAM): code +19-61%, Japanese about
+                                             even (--no-dflash: off)
 
 What it does:
 
@@ -193,6 +221,13 @@ LING32_MMPROJ = "mmproj-Ling-3.2-air-f16.gguf"   # (bartowski's repo, top level:
 INK2M_MMPROJ = {"repo": "ggml-org/Inkling-2-Mini-GGUF", "revision": "0bdc580634ceac4c4d921f452777bf44228de9af",
                 "file": ("mmproj-Inkling-2-Mini-BF16.gguf", 641805984,
                          "e914997fe07fb2066bfdce855ec7275c15bc2b624e5423149f1027839593d9cb")}
+# Qwen4-35B-A3B's image encoder: unsloth's BF16 mmproj (the 27-block tower + the merger, 0.90 GB; projector type
+# qwen3vl_merger, abyss-vision's ling3vl blocks with v.post_ln), pinned to the commit abyss-vision was checked against
+# (tools/vision/qwen4v_ref.py, 2026-12-09); every Qwen4 GGUF set up here (unsloth's, ggml-org's, the derivatives) takes
+# the same file, kept once in unsloth's folder
+QWEN4_MMPROJ = {"repo": "unsloth/Qwen4-35B-A3B-GGUF", "revision": "252c8a4e6592fd0e6e9a603f0230eb55eddcbe5c",
+                "file": ("mmproj-BF16.gguf", 902822144,
+                         "db3ccef727493272bd338ca87a3e186caaf5fe442118de1c561f7e07ac15a70e")}
 # Inkling 2 Mini and the derivatives set up as it is (the RAM note, the DSpark drafter); all but the abliterated one take
 # the image encoder above (each derivative's own mmproj is the original projector)
 INK2M_KEYS = ("inkling2mini", "inkling2mini-abl", "inkling2mini-3d", "inkling2mini-gsq", "inkling2mini-unc",
@@ -209,6 +244,25 @@ INK2M_IMAGES = tuple(k for k in INK2M_KEYS if k != "inkling2mini-abl")
 BONSAI27_VRAM = {8192: 8.0, 32768: 9.5, 65536: 12.0, 131072: 16.0}
 BONSAI27_QUANTS = {"PTQ1_0": (6.23, True), "Q2_0": (7.67, True)}   # (Q2_0 has no draft block: the engine runs without)
 BONSAI27_FFN_GB = 3.7   # (64 layers x 3 x 5120 x 17408 trits at 28 bytes a 128)
+# Loyal 6GB (LoyalAI, Apache-2.0, a first checkpoint; BETA): Qwen3.8-27B with ternary weights in a blockwise Hadamard
+# basis as Ternary Bonsai, but in TQ1_0 blocks (setup rewrites them as PTQ1_0 once: tools/tq1_repack.py, lossless,
+# 6.16 -> 6.35 GB), sign_mode explicit-post (the signs after the transform), a plain Q3_K head and Q2_K embedding.  One
+# file at the repo's top level, pinned.  Its header names a NextN layer (block_count 65) but the file holds none: the
+# engine drafts with Qwen3.8-27B's NextN block (unsloth's MTP/ file, 1.37 GB, 254 MB of it in VRAM) - RTX 5090, 4K
+# prompt + 512, median of 3: decode 144.1 tok/s (66% accepted) against 120.9 without it
+LOYAL6_REV = "0508997ee518ecf7372cddf59200c83a694ab27f"
+LOYAL6_FILE = ("loyal-6gb.gguf", 6163839520, "fd6c4ab8bad7bd626b70c14fe139818b2501c54ced96130672afc01aed8ec079")
+LOYAL6_CHIPS_REV = "69fc5ea82026bcd211b42d9d2c97cc979a1b9c2c"
+LOYAL6_CHIPS_FILES = (("loyal-6gb-CHiPS-Abliterated.gguf", 6163839520,
+                       "29d7703ed9cdf4e2a8bafc42e838972a6fe6179dbdcacd0dfdad39c1af8092cf"),
+                      ("loyal-6gb-CHiPS-Abliterated-Q8_0-edits.gguf", 6373677600,
+                       "469463b8e0bbce1fa9b5f126594153bc3bd665b64dd4eec9eb37c4953468744d"))
+LOYAL6_MTP = ("unsloth/Qwen3.8-27B-GGUF", "MTP/mtp-Qwen3.8-27B-Q4_0.gguf", 1369590656,
+              "50d9ce5a6da381bbcfb31061cf73df94a90e6faf8efeddee379a9cb8f1501c6e")
+# The GPU size each context needs, with the borrowed NextN block, 4K prompt + 512 (2026-12-17, RTX 5090 capped, one run
+# each): at 8 / 9.5 / 12 / 16 GB for 8K / 32K / 64K / 128K only one layer's last 1,024-2,048 FFN rows are on the CPU -
+# decode 149.9 / 149.4 / 149.8 / 149.5 tok/s (Ternary Bonsai's table holds)
+LOYAL6_VRAM = {8192: 8.0, 32768: 9.5, 65536: 12.0, 131072: 16.0}
 # Qwen3.5-9B QSA (zephel01's, BETA, v1.3.162): the GPU size each context needs.  Measured on an RTX 5090, Q4_K_M, MTP
 # drafts on (bench/train9b/results.md, 2026-11-17): with no cap the engine peaks at 11.17 / 12.40 / 14.86 GB at 32K / 64K /
 # 128K, 4 GB of it the prompt path's buffer, which it sizes from the free VRAM; capped with STRATA_GLM_VRAM_GB=15 a 128K
@@ -301,6 +355,288 @@ MODELS = {
             "model_name": "deepseek-v4.1-flash-1017", "prefix": "dsv41", "title": "DeepSeek V4.1 Flash 1017",
             "env": {"STRATA_GLM_DISK_READERS": "8", "STRATA_GLM_TAIL_SKIP": "4", "STRATA_GLM_TAIL_SKIP_DISK": "1",
                     "STRATA_GLM_ROUTE_AFFINITY_RAM": "0.08"}, "gb": 140},
+    # zephel01's own LDLQ GGUF of the 1214 checkpoint (2026-12-15, BETA): made from DeepSeek's safetensors (no other
+    # GGUF's bytes), the 1017 files' types - 132G (speed) / 139G (layers 35-39 IQ3_XXS, quality).  8 shards a quant:
+    # shard 7 the Engram table alone (Q5_K, 135.2 GB) and shard 8 the same bytes in both quants (setup links them)
+    "v41-1214": {"repo": "zephel01/DeepSeek-V4.1-Flash-1214-IQ2_XXS-32G96G-GGUF", "quant": "132G", "quants": ("132G", "139G"),
+                 "revision": "5f996e572064f34e798dcc3823d6114028e9dc4d",
+                 "files_by_quant": {
+        "132G": (
+            ("132G/DeepSeek-V4.1-Flash-1214-LDLQ-132G-00001-of-00008.gguf", 18266731648,
+             "f26fe5c7651392932fdbefe1e958e9a431abb94174df3704a8876efbf75e1a7c"),
+            ("132G/DeepSeek-V4.1-Flash-1214-LDLQ-132G-00002-of-00008.gguf", 19393414720,
+             "9dc2f3084c366f4905922acc9b86f56100ece84276f26a7fec1c1ab61becad7e"),
+            ("132G/DeepSeek-V4.1-Flash-1214-LDLQ-132G-00003-of-00008.gguf", 19676530240,
+             "b3023226dfc7d7a70bb97c81c0b2847661a9eed1ee0623d26ecd2ab270e9e2e7"),
+            ("132G/DeepSeek-V4.1-Flash-1214-LDLQ-132G-00004-of-00008.gguf", 25338840640,
+             "25cd70d6cd50bacab4aeb03f5534c96a59b59f7ca01a4472cce342f7cd4e7982"),
+            ("132G/DeepSeek-V4.1-Flash-1214-LDLQ-132G-00005-of-00008.gguf", 24631051840,
+             "1b609a90a990ab41ef18fadce2c5d7d491e55d81840267287ac7e81a29cbef09"),
+            ("132G/DeepSeek-V4.1-Flash-1214-LDLQ-132G-00006-of-00008.gguf", 24914167360,
+             "2a201318c31d54e7f60e7761cf9cfadff04992f5328313531a0381700f598d5d"),
+            ("132G/DeepSeek-V4.1-Flash-1214-LDLQ-132G-00007-of-00008.gguf", 135172021792,
+             "1cab4390b8f3514329f78c687edac2ee4cf86dbba4156d74a115b3d7dd9c91a7"),
+            ("132G/DeepSeek-V4.1-Flash-1214-LDLQ-132G-00008-of-00008.gguf", 8416265280,
+             "89425168837ef58edee2cf327ce30138488fb5344b8c387c4894d32850c8d956"),
+        ),
+        "139G": (
+            ("139G/DeepSeek-V4.1-Flash-1214-LDLQ-139G-00001-of-00008.gguf", 18266731648,
+             "f26fe5c7651392932fdbefe1e958e9a431abb94174df3704a8876efbf75e1a7c"),
+            ("139G/DeepSeek-V4.1-Flash-1214-LDLQ-139G-00002-of-00008.gguf", 19393414720,
+             "9dc2f3084c366f4905922acc9b86f56100ece84276f26a7fec1c1ab61becad7e"),
+            ("139G/DeepSeek-V4.1-Flash-1214-LDLQ-139G-00003-of-00008.gguf", 19676530240,
+             "b3023226dfc7d7a70bb97c81c0b2847661a9eed1ee0623d26ecd2ab270e9e2e7"),
+            ("139G/DeepSeek-V4.1-Flash-1214-LDLQ-139G-00004-of-00008.gguf", 25338840640,
+             "25cd70d6cd50bacab4aeb03f5534c96a59b59f7ca01a4472cce342f7cd4e7982"),
+            ("139G/DeepSeek-V4.1-Flash-1214-LDLQ-139G-00005-of-00008.gguf", 24631051840,
+             "1b609a90a990ab41ef18fadce2c5d7d491e55d81840267287ac7e81a29cbef09"),
+            ("139G/DeepSeek-V4.1-Flash-1214-LDLQ-139G-00006-of-00008.gguf", 32133613120,
+             "99587c2e6aa56156e974ae82add8ce8a8faf3d99dfde2ca337e9cc4d58d43c2c"),
+            ("139G/DeepSeek-V4.1-Flash-1214-LDLQ-139G-00007-of-00008.gguf", 135172021792,
+             "1cab4390b8f3514329f78c687edac2ee4cf86dbba4156d74a115b3d7dd9c91a7"),
+            ("139G/DeepSeek-V4.1-Flash-1214-LDLQ-139G-00008-of-00008.gguf", 8416265280,
+             "89425168837ef58edee2cf327ce30138488fb5344b8c387c4894d32850c8d956"),
+        ),
+                 },
+                 "prefix_tmpl": "DeepSeek-V4.1-Flash-1214-LDLQ-{q}-", "model_name": "deepseek-v4.1-flash-1214",
+                 "prefix": "dsv41-1214-ldlq", "title": "DeepSeek V4.1 Flash 1214 (zephel01 LDLQ)",
+                 "env": {"STRATA_GLM_DISK_READERS": "8", "STRATA_GLM_TAIL_SKIP": "4", "STRATA_GLM_TAIL_SKIP_DISK": "1",
+                         "STRATA_GLM_ROUTE_AFFINITY_RAM": "0.08"},
+                 "gb": 141, "gb_by_quant": {"139G": 148}},
+    # AtomicChat's DeepSeek V4.1 Flash 1214 GSQ-RCO GGUFs (MIT; 2026-12-14): ISTA-DASLab's 1017 RCO per-tensor layouts
+    # moved to the 1214 checkpoint, GSQ for the output layer.  7 shards a quant: shard 3 the Engram table alone (IQ4_NL,
+    # 110.6 GB, the same bytes in every quant - setup links it from a quant set up before), the rest ~121 GB (IQ1_M) /
+    # ~138 GB (IQ2_XXS) / ~182 GB (IQ2_XS) / ~193 GB (Q2_K-Fast).  Same engine path as v41; the Engram rows are read from
+    # the SSD.  The repo's DeepSeek-V4.1-Flash-1214-DSpark.gguf is llama.cpp's dflash layout, not the drafter the engine
+    # reads (Lucebox's deepseek41-dflash-draft): not downloaded; --dspark installs Lucebox's 1214 drafter (DSPARK_1214).  Pinned to the commit checked
+    "v41-1214-gsq": {"repo": "AtomicChat/DeepSeek-V4.1-Flash-1214-GSQ-RCO-GGUF", "quant": "IQ1_M",
+                     "quants": ("IQ1_M", "IQ2_XXS", "IQ2_XS", "Q2_K-Fast"),
+                     "revision": "1b39521753a0e10f9af9f232a2b3c9ce842c4a37",
+                     "files_by_quant": {
+        "IQ1_M": (("IQ1_M/DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ1_M-00001-of-00007.gguf", 5779232,
+                 "30c77997638e5dcff515f7653ea112e469901ee284594a60ca10a05bc6335e5c"),
+                ("IQ1_M/DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ1_M-00002-of-00007.gguf", 455086304,
+                 "88b0e2a33ccf45dc836aeeba101f00b66af255c675dcece7e72c59fad96d0c84"),
+                ("IQ1_M/DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ1_M-00003-of-00007.gguf", 110595290592,
+                 "b3540b5769fe93263ecaad4d231cfc66cc68bc777b9f333193ba228578530b93"),
+                ("IQ1_M/DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ1_M-00004-of-00007.gguf", 32985007296,
+                 "f1f75f1902bc38b4b529a8bf5aa201cbfeff0b65f863252fdc9a69de7b6a25d8"),
+                ("IQ1_M/DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ1_M-00005-of-00007.gguf", 32221841856,
+                 "c2c9d58b1f379e9d792c69a4e39e55b3c43341e6d6faf258f168e46f7a8a0cd8"),
+                ("IQ1_M/DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ1_M-00006-of-00007.gguf", 32085238592,
+                 "6a424176f0221f9249a250d351b3fe886e5429bbfddcd35da64b883959ea3085"),
+                ("IQ1_M/DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ1_M-00007-of-00007.gguf", 23125526112,
+                 "d2dd519f7adf69251ef02a8a5c789f2e71000a09fb4259940b6b075cb22a84d6")),
+        "IQ2_XXS": (("IQ2_XXS/DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ2_XXS-00001-of-00007.gguf", 5779232,
+                 "6dc8ea53ac8d2a3db43aee954b80b13f6e43c3cc2ed6f33d0bdf8fad1c7f8fff"),
+                ("IQ2_XXS/DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ2_XXS-00002-of-00007.gguf", 455086304,
+                 "88b0e2a33ccf45dc836aeeba101f00b66af255c675dcece7e72c59fad96d0c84"),
+                ("IQ2_XXS/DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ2_XXS-00003-of-00007.gguf", 110595290592,
+                 "b3540b5769fe93263ecaad4d231cfc66cc68bc777b9f333193ba228578530b93"),
+                ("IQ2_XXS/DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ2_XXS-00004-of-00007.gguf", 37857465952,
+                 "fe767d9528510fe33c1b41b0580cfbb66cfdbb8c1cae5c203542ca7bcc02fc09"),
+                ("IQ2_XXS/DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ2_XXS-00005-of-00007.gguf", 37282531776,
+                 "fedaafc99b59a9366ea97a25bc9bc00e5c8e117fa1f6ce939f4921e0781f9417"),
+                ("IQ2_XXS/DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ2_XXS-00006-of-00007.gguf", 36755743168,
+                 "94fe94bf30a2060355cec24645aa635e69752cea93a301b1b2160b635233a0e3"),
+                ("IQ2_XXS/DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ2_XXS-00007-of-00007.gguf", 26039645760,
+                 "5b00bbff550918c9e641b0260678b601293c1c344ab7e3bb3cc1fe261d45f50e")),
+        "IQ2_XS": (("IQ2_XS/DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ2_XS-00001-of-00007.gguf", 5779232,
+                 "5ef51ba8a14107cb4d9f331f2cc2aa6135c35804747b59e8c71d39bf2e4182fa"),
+                ("IQ2_XS/DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ2_XS-00002-of-00007.gguf", 455086304,
+                 "88b0e2a33ccf45dc836aeeba101f00b66af255c675dcece7e72c59fad96d0c84"),
+                ("IQ2_XS/DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ2_XS-00003-of-00007.gguf", 110595290592,
+                 "b3540b5769fe93263ecaad4d231cfc66cc68bc777b9f333193ba228578530b93"),
+                ("IQ2_XS/DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ2_XS-00004-of-00007.gguf", 48206071360,
+                 "0748bdc91ad7b6f1682f310576c588240c64092481d30266bfb9477ae97bc336"),
+                ("IQ2_XS/DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ2_XS-00005-of-00007.gguf", 48308041888,
+                 "adf70c61c3e41cbb74faab159f796ba5b3d4d86adca45f4c75db8427cd59b7a4"),
+                ("IQ2_XS/DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ2_XS-00006-of-00007.gguf", 47699866560,
+                 "827e3f0aeb9d9bfeaad5920a711c233ca7e1cf5771900fc5bfd91b2df8277e9d"),
+                ("IQ2_XS/DeepSeek-V4.1-Flash-1214-GSQ-RCO-IQ2_XS-00007-of-00007.gguf", 36896523616,
+                 "2e6b88991ec7d2a73e2b91520ecf08cc64d1d62ed2b3d599b43a80c132bb5b7d")),
+        "Q2_K-Fast": (("Q2_K-Fast/DeepSeek-V4.1-Flash-1214-GSQ-RCO-Q2_K-Fast-00001-of-00007.gguf", 5779232,
+                 "ae90552d2c00f310c0488c5fb4dc6819c1773b27c51b0fe40c9bf9ccec58b41c"),
+                ("Q2_K-Fast/DeepSeek-V4.1-Flash-1214-GSQ-RCO-Q2_K-Fast-00002-of-00007.gguf", 455086304,
+                 "88b0e2a33ccf45dc836aeeba101f00b66af255c675dcece7e72c59fad96d0c84"),
+                ("Q2_K-Fast/DeepSeek-V4.1-Flash-1214-GSQ-RCO-Q2_K-Fast-00003-of-00007.gguf", 110595290592,
+                 "b3540b5769fe93263ecaad4d231cfc66cc68bc777b9f333193ba228578530b93"),
+                ("Q2_K-Fast/DeepSeek-V4.1-Flash-1214-GSQ-RCO-Q2_K-Fast-00004-of-00007.gguf", 48968643904,
+                 "6516c79565c8fe215890e872975281201458207124fb4ea69d700867d1e0ea53"),
+                ("Q2_K-Fast/DeepSeek-V4.1-Flash-1214-GSQ-RCO-Q2_K-Fast-00005-of-00007.gguf", 48874817440,
+                 "5221c75c3660224dc50ed5f585fba58c7407b885c9ab4faa050b14b0ddc1adb2"),
+                ("Q2_K-Fast/DeepSeek-V4.1-Flash-1214-GSQ-RCO-Q2_K-Fast-00006-of-00007.gguf", 48209663168,
+                 "6a6647d06d6c829b08c46d67513c93fa64372d4c729a2249dffd3508f19d990b"),
+                ("Q2_K-Fast/DeepSeek-V4.1-Flash-1214-GSQ-RCO-Q2_K-Fast-00007-of-00007.gguf", 46594336416,
+                 "d7cfdb1dafd22b659466d27a4d3b67873d76bab1590d5dbb13fda52a254df845")),
+                     },
+                     "prefix_tmpl": "DeepSeek-V4.1-Flash-1214-GSQ-RCO-{q}-", "model_name": "deepseek-v4.1-flash-1214-gsq-rco",
+                     "prefix": "dsv41-1214-gsq", "title": "DeepSeek V4.1 Flash 1214 GSQ-RCO",
+                     "env": {"STRATA_GLM_DISK_READERS": "8", "STRATA_GLM_TAIL_SKIP": "4", "STRATA_GLM_TAIL_SKIP_DISK": "1",
+                             "STRATA_GLM_ROUTE_AFFINITY_RAM": "0.08"},
+                     "gb": 121, "gb_by_quant": {"IQ2_XXS": 138, "IQ2_XS": 182, "Q2_K-Fast": 193}},
+    # unsloth's DeepSeek V4.1 Flash 1214 Dynamic GGUFs (2026-12-14): the llama.cpp layout of 1017's UD quants, which run on
+    # the v41 path.  The last shard is the Engram table alone - IQ4_NL (110.6 GB) for UD-IQ1_S / UD-IQ1_M (the same file:
+    # setup links it from a quant set up before), Q5_K (135.2 GB) for UD-IQ2_XXS; the rest 122.4 / 139.8 / 165.3 GB.
+    # UD-IQ1_M is the default: 1017's pick for a 32 GB GPU + 96 GB RAM.  Pinned to the commit checked (2026-12-15)
+    "v41-1214-ud": {"repo": "unsloth/DeepSeek-V4.1-Flash-1214-GGUF", "quant": "UD-IQ1_M",
+                    "quants": ("UD-IQ1_M", "UD-IQ1_S", "UD-IQ2_XXS"),
+                    "revision": "d84dcdef7b153330554f89c54070152486b12b8f",
+                    "files_by_quant": {
+        "UD-IQ1_S": (
+            ("UD-IQ1_S/DeepSeek-V4.1-Flash-1214-UD-IQ1_S-00001-of-00005.gguf", 5782365,
+             "db57d7c49eae10aeb69c8b15ebfe103716b22e8bebe247de19456f3396f8c6e8"),
+            ("UD-IQ1_S/DeepSeek-V4.1-Flash-1214-UD-IQ1_S-00002-of-00005.gguf", 49120285760,
+             "ca57e3c3ff9bb4181b349c55e8da6ccba8ee25fa8ae5366801a3c35d227a95c5"),
+            ("UD-IQ1_S/DeepSeek-V4.1-Flash-1214-UD-IQ1_S-00003-of-00005.gguf", 48899707968,
+             "dc2afbeda2a6ffc1fa8a214efd8517c7f0a709885e1ae9cd8357dc29183231ce"),
+            ("UD-IQ1_S/DeepSeek-V4.1-Flash-1214-UD-IQ1_S-00004-of-00005.gguf", 24358546240,
+             "389ee98fcaa99d103585c9bd869b8fbf9469b968697466a9b74333a79948481c"),
+            ("UD-IQ1_S/DeepSeek-V4.1-Flash-1214-UD-IQ1_S-00005-of-00005.gguf", 110595290592,
+             "64315411878314acf0910127e2c8693ad854d37517953218bf9570ac8bff5371"),
+        ),
+        "UD-IQ1_M": (
+            ("UD-IQ1_M/DeepSeek-V4.1-Flash-1214-UD-IQ1_M-00001-of-00005.gguf", 5782365,
+             "0043c09c0d63783321477d5fafd0193f005630fb1c57e949b491e33548cbb183"),
+            ("UD-IQ1_M/DeepSeek-V4.1-Flash-1214-UD-IQ1_M-00002-of-00005.gguf", 49707334240,
+             "36bc7270971093bad1e2300ef99302121973e85c5b124c96bbc5608fa4f406eb"),
+            ("UD-IQ1_M/DeepSeek-V4.1-Flash-1214-UD-IQ1_M-00003-of-00005.gguf", 49292779104,
+             "630f1151db692d98b0f40d3c24c780233f741e5de2be0379454b51c57e3e3dc4"),
+            ("UD-IQ1_M/DeepSeek-V4.1-Flash-1214-UD-IQ1_M-00004-of-00005.gguf", 40803169120,
+             "0d67a5048cb6c18923149553d6690c5baf0b7fa4870aaf356b88d43ffd06e751"),
+            ("UD-IQ1_M/DeepSeek-V4.1-Flash-1214-UD-IQ1_M-00005-of-00005.gguf", 110595290592,
+             "64315411878314acf0910127e2c8693ad854d37517953218bf9570ac8bff5371"),
+        ),
+        "UD-IQ2_XXS": (
+            ("UD-IQ2_XXS/DeepSeek-V4.1-Flash-1214-UD-IQ2_XXS-00001-of-00006.gguf", 5782365,
+             "a8c9b1b8f47f2fbc3075988a8018fc18a65bb927c86aad9315143db7c36544d0"),
+            ("UD-IQ2_XXS/DeepSeek-V4.1-Flash-1214-UD-IQ2_XXS-00002-of-00006.gguf", 49955898528,
+             "65de4f0f898ee8068f0817e8114f999dea63f4e06d51438632f0251a0f5627b0"),
+            ("UD-IQ2_XXS/DeepSeek-V4.1-Flash-1214-UD-IQ2_XXS-00003-of-00006.gguf", 49950677152,
+             "bc677326ac1815424a424648bba16b00c9af13b1282c3ba9f45067f1265dd993"),
+            ("UD-IQ2_XXS/DeepSeek-V4.1-Flash-1214-UD-IQ2_XXS-00004-of-00006.gguf", 48971472032,
+             "0ecbbb359fd4a513054055601ecd1b10b45d4fd8919960495f9aadeb7aafedb0"),
+            ("UD-IQ2_XXS/DeepSeek-V4.1-Flash-1214-UD-IQ2_XXS-00005-of-00006.gguf", 16419623840,
+             "0ad37bcc349a6b025b689431a88cf6c90e60b2e7aa1649ba186225444c588773"),
+            ("UD-IQ2_XXS/DeepSeek-V4.1-Flash-1214-UD-IQ2_XXS-00006-of-00006.gguf", 135172021792,
+             "f3bc6fdadc2a644899973fe3360753b521cf709faf2cf3b3d6ab8aea2efdc78e"),
+        ),
+                    },
+                    "prefix_tmpl": "DeepSeek-V4.1-Flash-1214-{q}-", "model_name": "deepseek-v4.1-flash-1214",
+                    "prefix": "dsv41-1214", "title": "DeepSeek V4.1 Flash 1214 (unsloth)",
+                    "env": {"STRATA_GLM_DISK_READERS": "8", "STRATA_GLM_TAIL_SKIP": "4", "STRATA_GLM_TAIL_SKIP_DISK": "1",
+                            "STRATA_GLM_ROUTE_AFFINITY_RAM": "0.08"},
+                    "gb": 140, "gb_by_quant": {"UD-IQ1_S": 122, "UD-IQ2_XXS": 165}},
+    # orcarouter's DeepSeek V4.1 Flash 1214 abliterated (MIT, gated "auto": accept the terms on the repo's page with the
+    # account setup's token is from; refusals removed - the card's disclaimer applies).  llama.cpp's layout as unsloth's:
+    # shard 2 the Engram table alone (IQ4_NL, its own bytes), experts IQ1_S / IQ1_M / IQ2_XXS per layer.  Mix-128G only:
+    # Mix-256G (235.8 GB in memory) is past a 32 GB GPU + 128 GB RAM
+    "v41-1214-abl": {"repo": "orcarouter/DeepSeek-V4.1-Flash-1214-abliterated-GGUF", "quant": "Mix-128G",
+                     "quants": ("Mix-128G",),
+                     "revision": "5eb4c98642af002456366f559d3b27419d2cc53b",
+                     "files_by_quant": {
+        "Mix-128G": (
+            ("Mix-128G/DeepSeek-V4.1-Flash-1214-abliterated-Mix-128G-00001-of-00005.gguf", 548776640,
+             "9b3c015056f9e75055671f2856e6b34024721d9eb49697c4545b15ad7fff0898"),
+            ("Mix-128G/DeepSeek-V4.1-Flash-1214-abliterated-Mix-128G-00002-of-00005.gguf", 110595290592,
+             "d90a83136e818002f95a8d57025748b87dcb2566a1572cd519f3f1a9db108277"),
+            ("Mix-128G/DeepSeek-V4.1-Flash-1214-abliterated-Mix-128G-00003-of-00005.gguf", 47934927328,
+             "6d9b7eee64e56d480bc817652966587364d746e5feb94ab9f9d469da02c701cb"),
+            ("Mix-128G/DeepSeek-V4.1-Flash-1214-abliterated-Mix-128G-00004-of-00005.gguf", 47884362016,
+             "d7fcfcf25c0139a19ca4ac3eed4a207ac30ed45d05e9e625bb6a8a8bf39b8709"),
+            ("Mix-128G/DeepSeek-V4.1-Flash-1214-abliterated-Mix-128G-00005-of-00005.gguf", 17607926944,
+             "d2632cae8fa114f92ad6e2e19960c889e959883743d5cdadc62ac69c7bc8ab99"),
+        ),
+                     },
+                     "prefix_tmpl": "DeepSeek-V4.1-Flash-1214-abliterated-{q}-",
+                     "model_name": "deepseek-v4.1-flash-1214-abliterated",
+                     "prefix": "dsv41-1214-abl", "title": "DeepSeek V4.1 Flash 1214 abliterated (orcarouter)",
+                     "env": {"STRATA_GLM_DISK_READERS": "8", "STRATA_GLM_TAIL_SKIP": "4", "STRATA_GLM_TAIL_SKIP_DISK": "1",
+                             "STRATA_GLM_ROUTE_AFFINITY_RAM": "0.08"},
+                     "gb": 125},
+    # AtomicChat's DeepSeek V4.1 Flash 1214 GGUFs (MIT, 2026-12-14): the repo beside GSQ-RCO.  Atomic-IQ2_XXS (213.5 GB:
+    # the Engram table in shard 3, 64.5 GB) and AD-IQ1_M (261.5 GB: shard 3 the Engram table, 110.6 GB, its own bytes).
+    # The local folder is the quant's name (the repo's IQ2_XXS/ is Atomic-IQ2_XXS here).  Pinned to the commit checked
+    "v41-1214-atomic": {"repo": "AtomicChat/DeepSeek-V4.1-Flash-1214-GGUF", "quant": "Atomic-IQ2_XXS",
+                        "quants": ("Atomic-IQ2_XXS", "AD-IQ1_M"),
+                        "revision": "b26cf7244a61c4590c8940ab4421694f4a483e33",
+                        "files_by_quant": {
+        "Atomic-IQ2_XXS": (
+            ("IQ2_XXS/DeepSeek-V4.1-Flash-1214-Atomic-IQ2_XXS-00001-of-00007.gguf", 5779232,
+             "6dc8ea53ac8d2a3db43aee954b80b13f6e43c3cc2ed6f33d0bdf8fad1c7f8fff"),
+            ("IQ2_XXS/DeepSeek-V4.1-Flash-1214-Atomic-IQ2_XXS-00002-of-00007.gguf", 542996704,
+             "c516e804946f598f5bed1c569ba7194adc55524be1b525b73bd93035d7176801"),
+            ("IQ2_XXS/DeepSeek-V4.1-Flash-1214-Atomic-IQ2_XXS-00003-of-00007.gguf", 64513919616,
+             "22c9b164d81537c9440d5cdd947264530ef76a56ba5c8d7a4fbf77509d32a218"),
+            ("IQ2_XXS/DeepSeek-V4.1-Flash-1214-Atomic-IQ2_XXS-00004-of-00007.gguf", 47368486240,
+             "e900da4c52ad320069e59bb760c8f8156fc6df188ae9e1f94f98667a7e44e2d7"),
+            ("IQ2_XXS/DeepSeek-V4.1-Flash-1214-Atomic-IQ2_XXS-00005-of-00007.gguf", 47605430912,
+             "2874d3777d6ad1e582e16a72dbfa12a94e734f3ed344c4264c4f34c6656b05d4"),
+            ("IQ2_XXS/DeepSeek-V4.1-Flash-1214-Atomic-IQ2_XXS-00006-of-00007.gguf", 47460328352,
+             "b2f5190adf5aad48a2117e4603222a65910a81e123fa791ed9be4f107f2a9d27"),
+            ("IQ2_XXS/DeepSeek-V4.1-Flash-1214-Atomic-IQ2_XXS-00007-of-00007.gguf", 6015173792,
+             "3a573bb30e1aa798cf3b4ca4d52b70efd1a81e8af8fa8f42b8843a19dc4a3300"),
+        ),
+        "AD-IQ1_M": (
+            ("AD-IQ1_M/DeepSeek-V4.1-Flash-1214-AD-IQ1_M-00001-of-00007.gguf", 5779232,
+             "30c77997638e5dcff515f7653ea112e469901ee284594a60ca10a05bc6335e5c"),
+            ("AD-IQ1_M/DeepSeek-V4.1-Flash-1214-AD-IQ1_M-00002-of-00007.gguf", 703303904,
+             "aadfe2e773604091b523cf66b77e4dcd0dbe8821e941da655127c8cdf584fb26"),
+            ("AD-IQ1_M/DeepSeek-V4.1-Flash-1214-AD-IQ1_M-00003-of-00007.gguf", 110595290592,
+             "3ce217f45ad13cd81cb8d167226315132f5b6c9a569afec2ae4ce63707a3e0a3"),
+            ("AD-IQ1_M/DeepSeek-V4.1-Flash-1214-AD-IQ1_M-00004-of-00007.gguf", 47791621344,
+             "fb76ceda86e7e3265f16f25d4df2ebfac7ca38cf659caa42f98a14bef89eed74"),
+            ("AD-IQ1_M/DeepSeek-V4.1-Flash-1214-AD-IQ1_M-00005-of-00007.gguf", 47666234368,
+             "5e85385cde8a364b7cd3066386499dd3aa4519223a1fb9b19634aa99c987f541"),
+            ("AD-IQ1_M/DeepSeek-V4.1-Flash-1214-AD-IQ1_M-00006-of-00007.gguf", 46749793184,
+             "7df0b7a0a8bc6c9e761abc1bcc128700cedcedc6a493ee2151f8da691ed126a1"),
+            ("AD-IQ1_M/DeepSeek-V4.1-Flash-1214-AD-IQ1_M-00007-of-00007.gguf", 7980348288,
+             "49a7022fb22f154a186f949030e00a9db07f26a45373d9ab4f6ecb3820f0ca86"),
+        ),
+                        },
+                        "prefix_tmpl": "DeepSeek-V4.1-Flash-1214-{q}-", "model_name": "deepseek-v4.1-flash-1214-atomic",
+                        "prefix": "dsv41-1214", "title": "DeepSeek V4.1 Flash 1214 (AtomicChat)",
+                        "env": {"STRATA_GLM_DISK_READERS": "8", "STRATA_GLM_TAIL_SKIP": "4", "STRATA_GLM_TAIL_SKIP_DISK": "1",
+                             "STRATA_GLM_ROUTE_AFFINITY_RAM": "0.08"},
+                        "gb": 149, "gb_by_quant": {"AD-IQ1_M": 151}},
+    # peasantsmith's DeepSeek V4.1 Flash 1214 Maya GGUFs (MIT, 2026-12-16): Maya-XS (IQ1_S experts, 278.1 GB) and Maya-S
+    # (IQ2_XXS, 310.6 GB); the last two shards (80.6 GB each) hold the Engram table.  Pinned to the commit checked
+    "v41-1214-maya": {"repo": "peasantsmith/DeepSeek-V4.1-Flash-1214-Maya-GGUF", "quant": "Maya-XS",
+                      "quants": ("Maya-XS", "Maya-S"),
+                      "revision": "44dab04ab9dabc68f7edc097e20ce43105bc9b1a",
+                      "files_by_quant": {
+        "Maya-XS": (
+            ("Maya-XS/DeepSeek-V4.1-Flash-1214-Maya-XS-IQ1_S-00001-of-00005.gguf", 47592530496,
+             "ed566685e50f25c854979ef00038eb2759f141a7c9803fbd32d1e3b9d8ace932"),
+            ("Maya-XS/DeepSeek-V4.1-Flash-1214-Maya-XS-IQ1_S-00002-of-00005.gguf", 47886741408,
+             "572adff86855eae959c7047c7aa24dbc3db54a03569464b708dbe90c730c7fe7"),
+            ("Maya-XS/DeepSeek-V4.1-Flash-1214-Maya-XS-IQ1_S-00003-of-00005.gguf", 21359426432,
+             "3b06f4d595663b54998d3a819d88d90bf29a39617a21cf616cb2c2f25652f5df"),
+            ("Maya-XS/DeepSeek-V4.1-Flash-1214-Maya-XS-IQ1_S-00004-of-00005.gguf", 80641295472,
+             "eb5522d10145c7fe7a292fd80d192d04695405ad875e17c33d224395d366d20a"),
+            ("Maya-XS/DeepSeek-V4.1-Flash-1214-Maya-XS-IQ1_S-00005-of-00005.gguf", 80643503412,
+             "f8312f9dbc60ce6442840e0dc6c3bb34c8d57b7d171d5fffc0e68a0a8d81f72c"),
+        ),
+        "Maya-S": (
+            ("Maya-S/DeepSeek-V4.1-Flash-1214-Maya-S-IQ2_XXS-00001-of-00006.gguf", 47502366464,
+             "75cd5c01adbb889bb8c47654c4abadfa6db3cf59137e6f1f3a2220379f033b10"),
+            ("Maya-S/DeepSeek-V4.1-Flash-1214-Maya-S-IQ2_XXS-00002-of-00006.gguf", 47964269056,
+             "d02610e6190d5d9c3c5479d39f7d812904a994dd8e3d0d77e0d932f32f565bb0"),
+            ("Maya-S/DeepSeek-V4.1-Flash-1214-Maya-S-IQ2_XXS-00003-of-00006.gguf", 47955645344,
+             "6c7606e90bc4e247f4b432dbda2c15c9fe79d25720e229774e9e9621795708a3"),
+            ("Maya-S/DeepSeek-V4.1-Flash-1214-Maya-S-IQ2_XXS-00004-of-00006.gguf", 5893087808,
+             "3ba2b18527180c9205ef79946f184ad86cd5c3e9c2321e1e3acea43938a36405"),
+            ("Maya-S/DeepSeek-V4.1-Flash-1214-Maya-S-IQ2_XXS-00005-of-00006.gguf", 80641295472,
+             "8eed2ce41ba40ac28459bbecb7973ed6b4fb3973a1900cad31e9baa29eec3e71"),
+            ("Maya-S/DeepSeek-V4.1-Flash-1214-Maya-S-IQ2_XXS-00006-of-00006.gguf", 80643503412,
+             "98b00639b9d132890c37f01d899e9461d1fc5467e42601022d9840c19055ef2d"),
+        ),
+                      },
+                      "prefix_tmpl": "DeepSeek-V4.1-Flash-1214-{q}-", "model_name": "deepseek-v4.1-flash-1214-maya",
+                      "prefix": "dsv41-1214", "title": "DeepSeek V4.1 Flash 1214 Maya (peasantsmith)",
+                      "env": {"STRATA_GLM_DISK_READERS": "8", "STRATA_GLM_TAIL_SKIP": "4", "STRATA_GLM_TAIL_SKIP_DISK": "1",
+                             "STRATA_GLM_ROUTE_AFFINITY_RAM": "0.08"},
+                      "gb": 117, "gb_by_quant": {"Maya-S": 150}},
     # zephel01's 16 GB GPU + 64 GB RAM quants of the two Qwen3.5-MoE 122B models (the files at the repo's top level;
     # the quant names the local folder).  Ornith's NextN drafter is in its second shard: the engine reads it there
     "ornith": {"repo": "zephel01/Ornith-1.5-122B-IQ3_XXS-16G64G-GGUF", "quant": "IQ3_XXS-B", "quants": ("IQ3_XXS-B", "24G64G", "32G128G", "16G64G"),
@@ -352,32 +688,157 @@ MODELS = {
     # checked.  2026-12-04, RTX 5090, all in VRAM, 4K prompt + 512 greedy, decode median of 3: UD-Q4_K_XL 220.9 tok/s
     # (~25 GB of VRAM), UD-IQ2_XXS 240.5 (~12 GB); ggml-org's Q4_K_M 222.0 (~23 GB)
     "qwen4-35b": {"repo": "unsloth/Qwen4-35B-A3B-GGUF", "quant": "UD-Q4_K_XL", "quants": ("UD-Q4_K_XL", "UD-IQ2_XXS"),
-                  "revision": "742bc191ff171a5678cc369d5d82436612426e23",
+                  "revision": "252c8a4e6592fd0e6e9a603f0230eb55eddcbe5c",
                   "files_by_quant": {
                       "UD-Q4_K_XL": (("UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf", 24719106144,
-                                      "c70ce391c1a6bb464837e52c5c5648292cb48b7ab38fb01b2238ed0676b97cb8"),
+                                      "df7f699db92f4950ec820c89925eb40d912ea6a4c3f0388610b37ffe8a9421e6"),
                                      ("engram/Qwen4-35B-A3B-engram-IQ4_NL.gguf_file", 11520258240,
                                       "da740466adc6ca45106b7bb1612a6f47be3c0079364be382c299aa001287ba2b")),
                       "UD-IQ2_XXS": (("UD-IQ2_XXS/Qwen4-35B-A3B-UD-IQ2_XXS-00001-of-00002.gguf", 11876524128,
-                                      "514843cfeff9b3d621db01b91ede4607b8796b2a3ad84a22120914bbc1cfa295"),
+                                      "a3279790ac5ed52479275f9d7877f473f98261620541184d51a46d4414e2cc3b"),
                                      ("engram/Qwen4-35B-A3B-engram-IQ4_NL.gguf_file", 11520258240,
                                       "da740466adc6ca45106b7bb1612a6f47be3c0079364be382c299aa001287ba2b"))},
                   "folder": "", "prefix_tmpl": "Qwen4-35B-A3B-{q}-", "model_name": "qwen4-35b-a3b", "prefix": "qwen4-35b",
                   "title": "Qwen4-35B-A3B", "env": {}, "gb": 25, "gb_by_quant": {"UD-IQ2_XXS": 12},
                   "pack_args": ["--fast"], "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 20}},
-    # the same model from ggml-org (llama.cpp's own conversion): one file a quant with the n-gram table inside (Q5_0 at
-    # Q4_K_M, Q8_0 at Q8_0), pinned to the commit checked
+    # the same model from ggml-org (llama.cpp's own conversion): three shards a quant since its 2026-12-07 re-upload (shard 1
+    # the metadata only, shard 2 the n-gram table at IQ4_NL + most of the experts, shard 3 the rest), pinned to the commit
+    # checked.  Before that it was one file with the table inside (Q5_0 at Q4_K_M, Q8_0 at Q8_0), a commit since removed
     "qwen4-35b-ggml": {"repo": "ggml-org/Qwen4-35B-A3B-GGUF", "quant": "Q4_K_M", "quants": ("Q4_K_M", "Q8_0"),
-                       "revision": "139730111990ae9f6dee8c4660d15a3b7a127c95",
+                       "revision": "a13293c9b6e09d4a3d767b3f5cad8e0b8491eb11",
                        "files_by_quant": {
-                           "Q4_K_M": (("Qwen4-35B-A3B-Q4_K_M.gguf", 36007915136,
-                                       "064e8f1ca0dd253ca8e6ee0120824aec43c005163654e69f7f770bf640197dea"),),
-                           "Q8_0": (("Qwen4-35B-A3B-Q8_0.gguf", 59402710432,
-                                     "346e63634df663c8356105ced2f1df51d477f6327b7e5591fb293fca817d23b0"),)},
-                       "folder": "", "prefix_tmpl": "Qwen4-35B-A3B-{q}.", "model_name": "qwen4-35b-a3b",
-                       "prefix": "qwen4-35b-ggml", "title": "Qwen4-35B-A3B", "env": {}, "gb": 37,
-                       "gb_by_quant": {"Q8_0": 60}, "pack_args": ["--fast"],
+                           "Q4_K_M": (("Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf", 10948032,
+                                       "3541f3a49fa532033534566924d059f408365636fb0bb7e43743e3a1868e972c"),
+                                      ("Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf", 27989660224,
+                                       "5adee87dac6970b651dae0221d822f8ffbe99f3dbd49b9f654c750ae091a0634"),
+                                      ("Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf", 4897230240,
+                                       "70d8ede707bb6c36bdd91c3d728b76378e61a991177cdcc7b65bee70dde5f5e7")),
+                           "Q8_0": (("Qwen4-35B-A3B-Q8_0-00001-of-00003.gguf", 10948032,
+                                     "b03df4acf9c15005f646f0fe5800e08f6612d8e91542037c5efec740752afe97"),
+                                    ("Qwen4-35B-A3B-Q8_0-00002-of-00003.gguf", 42619392576,
+                                     "3c4409015f3c39342f41797094ba5d0789c4001c8cf5ad0162292f9737146ff7"),
+                                    ("Qwen4-35B-A3B-Q8_0-00003-of-00003.gguf", 6373625248,
+                                     "1711040e2f336c3772a028c25efd184327278ee07461ae4f2e913da883f15a8d"))},
+                       "folder": "", "prefix_tmpl": "Qwen4-35B-A3B-{q}-", "model_name": "qwen4-35b-a3b",
+                       "prefix": "qwen4-35b-ggml", "title": "Qwen4-35B-A3B", "env": {}, "gb": 33,
+                       "gb_by_quant": {"Q8_0": 50}, "pack_args": ["--fast"],
                        "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 20}},
+    # Blackfrost-AI's Dark-Frost-35B (Apache-2.0, an experimental Qwen4-35B-A3B derivative; the repo asks to agree to its
+    # terms on Hugging Face first - setup sends the token): only layer 1's PLE bridge is retuned (blk.1.ple_*, BF16 / F16),
+    # the experts, the table and Qwen's 12-07 MTP block (blk.40, in shard 1) as Qwen's.  unsloth's layout: shard 2 is the
+    # n-gram table only (IQ4_NL, the same rows as unsloth's engram/ file), gate / up experts IQ4_XS.  Same engine path as
+    # qwen4-35b.  2026-12-09, RTX 5090, 32K, 512 tokens greedy, mean of 2: code n-gram 260.2 / MTP 356.1 / DFlash 2
+    # 339.7 tok/s, Japanese 256.1 / 280.0 / 260.3, 4K prompt 3,651 tok/s, ~24 GB of VRAM - the MTP block is the default
+    "dark-frost-35b": {"repo": "Blackfrost-AI/Dark-Frost-35B-GGUF", "quant": "UD-IQ4_XS", "quants": ("UD-IQ4_XS",),
+                       "revision": "0064976a00cf90a715ae3da5b20127b99ec52baf",
+                       "files_by_quant": {
+                           "UD-IQ4_XS": (("UD-IQ4_XS/Dark-Frost-35B-UD-IQ4_XS-00001-of-00002.gguf", 20516282624,
+                                          "fca4bdf9fb3cc5c8a52c1672ff2067f24a8974e5bf299ee8e5d7589355ea6c34"),
+                                         ("UD-IQ4_XS/Dark-Frost-35B-UD-IQ4_XS-00002-of-00002.gguf", 11520261024,
+                                          "d9ec6054a68d5a9b54b9607ac06d26a49c95a59f173cdcc43545b3b11f1e106f"))},
+                       "folder": "", "prefix_tmpl": "Dark-Frost-35B-{q}-", "model_name": "dark-frost-35b",
+                       "prefix": "dark-frost-35b", "title": "Dark-Frost-35B", "env": {}, "gb": 33,
+                       "pack_args": ["--fast"], "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 20}},
+    # pentacoxian-dev's Qwen4-35B-A3B-LangCohesive-v3.7 (Apache-2.0): Qwen4-35B-A3B with edits for answers that stay in
+    # the asked language (lm_head rank-1, some mlp.gate layers, o_proj); its "Pro" GGUFs keep sensitive tensors at a
+    # higher precision.  One file with the n-gram table inside (Q5_0); the MTP block is Qwen's earlier one (before
+    # 12-07).  2026-12-09, RTX 5090, 32K, 512 tokens greedy, mean of 2: code n-gram 282.6 / MTP 330.0 / DFlash 2 371.6
+    # tok/s, Japanese 272.7 / 284.4 / 276.8, 4K prompt 3,691 tok/s, ~26 GB of VRAM - DFlash 2 where it fits (its
+    # IQ3_S-Pro / IQ3_XXS-Pro are not checked)
+    "langcohesive-35b": {"repo": "pentacoxian-dev/Qwen4-35B-A3B-LangCohesive-v3.7-GGUF", "quant": "Q4_K_M-Pro",
+                         "quants": ("Q4_K_M-Pro",),
+                         "revision": "7f0b054289471dc83125d54fc20238408c7d52e2",
+                         "files_by_quant": {
+                             "Q4_K_M-Pro": (("Qwen4-35B-A3B-LangCohesive-v3.7-Q4_K_M-Pro.gguf", 36621767072,
+                                             "943f6b2dd030f25803f72ed50686816fca960a20c90b059262b592da6320ccb3"),)},
+                         "folder": "", "prefix_tmpl": "Qwen4-35B-A3B-LangCohesive-v3.7-{q}.",
+                         "model_name": "langcohesive-35b", "prefix": "langcohesive-35b",
+                         "title": "Qwen4-35B-A3B-LangCohesive-v3.7", "env": {}, "gb": 37,
+                         "pack_args": ["--fast"], "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 20}},
+    # ISTA-DASLab's Qwen4-35B-A3B GSQ-RCO GGUFs (Apache-2.0): Qwen's weights quantized with GSQ (a learned rotation +
+    # GPTQ-style rounding) and per-tensor allocations (RCO); Qwen's 12-07 MTP block in shard 1 (the repo patched its
+    # files in place).  No shard 2 is uploaded: the n-gram table is ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf (21.8 GB, also a
+    # BF16 copy), which tools/iq_pack.py finds beside shard 1.  2026-12-09, RTX 5090, 32K, 512 tokens greedy, mean of 2,
+    # IQ3_XXS: code n-gram 286.6 / MTP 383.1 / DFlash 2 381.2 tok/s, Japanese 279.4 / 296.4 / 290.7, 4K prompt
+    # 3,434 tok/s, ~19 GB of VRAM - the MTP block is the default
+    "qwen4-35b-gsq": {"repo": "ISTA-DASLab/Qwen4-35B-A3B-GSQ-RCO-GGUF", "quant": "IQ3_XXS",
+                      "quants": ("IQ3_XXS", "IQ2_S", "IQ3_S"),
+                      "revision": "5ad37d0645bfce69cab202c1077fad1243e25bed",
+                      "files_by_quant": {
+                          "IQ3_XXS": (("Qwen4-35B-A3B-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf", 15537914144,
+                                       "6c9edd5ee7913f23bb57160408b0f9c7acf9d92354b84dcaba7bdbc0a0e5b033"),
+                                      ("ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf", 21760487616,
+                                       "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e")),
+                          "IQ2_S": (("Qwen4-35B-A3B-GSQ-RCO-IQ2_S-00001-of-00002.gguf", 13386391840,
+                                     "d7d93422aa6c6dc9b98aec2e641f4d623c01345e51a7252056694c794e09af11"),
+                                    ("ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf", 21760487616,
+                                     "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e")),
+                          "IQ3_S": (("Qwen4-35B-A3B-GSQ-RCO-IQ3_S-00001-of-00002.gguf", 16613949728,
+                                     "4177fa7433d4f4d98a079d2520ae85316151ed883b2a2f2fd1ab05d18c2d73c6"),
+                                    ("ngram/Qwen4-35B-A3B-ngram-Q8_0.gguf", 21760487616,
+                                     "537fac733dd303202d4d13e517fd27eb0726b4e6452a45ae6540fa5db067ba0e"))},
+                      "folder": "", "prefix_tmpl": "Qwen4-35B-A3B-GSQ-RCO-{q}-", "model_name": "qwen4-35b-a3b-gsq",
+                      "prefix": "qwen4-35b-gsq", "title": "Qwen4-35B-A3B GSQ-RCO", "env": {}, "gb": 38,
+                      "gb_by_quant": {"IQ2_S": 36, "IQ3_S": 39},
+                      "pack_args": ["--fast"], "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 20}},
+    # skillbridge's Qwen4-35B-A3B-ja-clean (satost112/Qwen4-35B-A3B-ja-clean, Apache-2.0, 2026-12-08): Qwen4-35B-A3B with
+    # lm_head and layers 34-39's attention projections (q/k/v/o, the delta net's in_proj_z / out_proj) re-trained so a
+    # Japanese answer stays Japanese - the experts, layers 0-33 and the MTP block untouched.  Its repo is BF16
+    # safetensors (70 GB); setup takes the 4 of its 33 shards that hold those tensors (13 GB, "hf_files") and writes them
+    # over unsloth's file of the same quant (qwen4-35b's, downloaded or found in its folder): tools/q4_overlay.py, Q8_0
+    # there (UD-Q4_K_XL keeps these projections Q8_0; the head Q6_K -> Q8_0), unsloth's n-gram table linked beside.
+    # Measured 2026-12-09 (bench/jaclean, below in docs/MANUAL.md)
+    "qwen4-35b-ja": {"repo": "satost112/Qwen4-35B-A3B-ja-clean", "quant": "UD-Q4_K_XL", "quants": ("UD-Q4_K_XL", "UD-IQ2_XXS"),
+                     "revision": "9f4c8d2cf062098499558ab7fb4307ef39143a60", "ja_overlay": "qwen4-35b",
+                     "hf_files": (("config.json", 3831,
+                                   "14f1a7430d1af641c545ad54bff3c0541994dc5a8061cd58245ff6f484a0b1ba"),
+                                  ("model-00030-of-00033.safetensors", 3221242576,
+                                   "e740b7b0c20952d7b1469da82fe041473f8e5527b93f71781b4c894050ffc865"),
+                                  ("model-00031-of-00033.safetensors", 3990681344,
+                                   "9d2e6a3fc221ceac62ce3cf331059a853ce613ffe7a535d9ec997a0563ea9a01"),
+                                  ("model-00032-of-00033.safetensors", 3983571640,
+                                   "5609a14bf15737ee9bc80e245c996da6ace3a78c702a538fc013dbfc9e2596d7"),
+                                  ("model-00033-of-00033.safetensors", 1775812056,
+                                   "b2a134ed40a49702d38757fa8a87a61a15d9e644f639ad47868ca7685486d735")),
+                     "folder": "", "prefix_tmpl": "Qwen4-35B-A3B-ja-clean-{q}-", "model_name": "qwen4-35b-a3b-ja-clean",
+                     "prefix": "qwen4-35b-ja", "title": "Qwen4-35B-A3B-ja-clean", "env": {"STRATA_LANG": "ja-auto"}, "gb": 25,
+                     "gb_by_quant": {"UD-IQ2_XXS": 12},
+                     "pack_args": ["--fast"], "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 20}},
+    # AtomicChat's Qwen4-35B-A3B-Uncensored (refusals edited out by its maker: a projected per-layer edit at scale 1.8, v6
+    # shared experts), pinned to the commit checked.  A quant is 2 shards at the repo's top level: shard 2 holds only the
+    # n-gram table (Q4_0 at AD-IQ2_XXS / AD-IQ3_S, Q4_1 at AD-IQ4_XS - read since this release - Q5_0 at AD-Q4_K_M).
+    # The repo's optional Repair LoRA (rank 8 on output.weight, the maker's v6 + Repair recipe) is merged into shard 1 by
+    # tools/q4_lora_merge.py by default, into <quant>-repair/ beside the plain files (--no-repair: the GGUF as it is).
+    # 2026-12-13, RTX 5090: KL against llama.cpp (CPU) over 3 x 479 tokens AD-IQ4_XS 0.024, AD-Q4_K_M 0.023, AD-IQ3_S 0.037,
+    # AD-IQ2_XXS 0.061 (llama.cpp's own CPU against CUDA: 0.026 at AD-IQ3_S, 0.035 at AD-IQ2_XXS - this file moves more with
+    # rounding than unsloth's UD-IQ2_XXS, 0.0074); the merge against llama.cpp's --lora: KL 0.00006.  VRAM (32K, MTP):
+    # ~26 / 23 / 16 / 28 GB
+    "qwen4-35b-unc": {"repo": "AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF", "quant": "AD-IQ4_XS",
+                      "quants": ("AD-IQ4_XS", "AD-IQ3_S", "AD-IQ2_XXS", "AD-Q4_K_M"),
+                      "revision": "dbc6fe05b1d4f517c2a7f166f092b7ff91c844fd",
+                      "files_by_quant": {
+                          "AD-IQ4_XS": (("Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-00001-of-00002.gguf", 22629933344,
+                                     "75b95aff33b71cbe5d90eb971aa3e98864f77eb46bb27321ff096f10f5f51135"),
+                                    ("Qwen4-35B-A3B-Uncensored-AD-IQ4_XS-00002-of-00002.gguf", 12800286912,
+                                     "e9fc67c0527a3c4f3e38f58da39378a276bd32f9b4583968964c75e45ac0b1f4")),
+                          "AD-IQ3_S": (("Qwen4-35B-A3B-Uncensored-AD-IQ3_S-00001-of-00002.gguf", 19568091424,
+                                     "62aff77b4b3e26b23c6e1e50c3e9eb6f185585a4b9d5f2361789377de966d0dc"),
+                                    ("Qwen4-35B-A3B-Uncensored-AD-IQ3_S-00002-of-00002.gguf", 11520258240,
+                                     "49b857ad091ade192fedea77effbb613853803ec78cfef2a021d0502106ad089")),
+                          "AD-IQ2_XXS": (("Qwen4-35B-A3B-Uncensored-AD-IQ2_XXS-00001-of-00002.gguf", 11619170592,
+                                     "826c0e808837462bef133e96af5e3d32d36ad73d2b55aa73287af796e2ae1597"),
+                                    ("Qwen4-35B-A3B-Uncensored-AD-IQ2_XXS-00002-of-00002.gguf", 11520258240,
+                                     "49b857ad091ade192fedea77effbb613853803ec78cfef2a021d0502106ad089")),
+                          "AD-Q4_K_M": (("Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-00001-of-00002.gguf", 24496398624,
+                                     "0348b2cef11d8364a3c24da4ff85bcedda56e1d2bf32a8c6920f3045b107eb82"),
+                                    ("Qwen4-35B-A3B-Uncensored-AD-Q4_K_M-00002-of-00002.gguf", 14080315584,
+                                     "4efe6316660dd33f098820555c7f94b5c4d8c895421185b228314be08c8fd651"))},
+                      "repair_lora": ("Qwen4-35B-A3B-Uncensored-Repair-LoRA.gguf", 4006208,
+                                      "3b7dcd443e382f838a2e39a8a20d499bee2adf2f1095d1e99e263975618fb1ae"),
+                      "folder": "", "prefix_tmpl": "Qwen4-35B-A3B-Uncensored-{q}-", "model_name": "qwen4-35b-a3b-uncensored",
+                      "prefix": "qwen4-35b-unc", "title": "Qwen4-35B-A3B Uncensored", "env": {}, "gb": 36,
+                      "gb_by_quant": {"AD-IQ3_S": 32, "AD-IQ2_XXS": 24, "AD-Q4_K_M": 39},
+                      "pack_args": ["--fast"], "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 20}},
     # Laguna-S-2.1 (poolside, gguf arch laguna: the qwen35moe engine path's laguna layers): unsloth's GGUFs, a folder a
     # quant (3 shards).  For a 16-32 GB GPU + 64 GB RAM (the experts are 53 GB at UD-IQ4_XS); no drafter in the file
     "laguna": {"repo": "unsloth/Laguna-S-2.1-GGUF", "quant": "UD-IQ4_XS", "quants": ("UD-IQ4_XS",),
@@ -487,14 +948,18 @@ MODELS = {
                            "gb_by_quant": {"AP-Q3_K_XL": 14, "Q6_K": 25, "Q8_0": 28},
                            "pack_args": [], "sampling": {"temperature": 1.0, "top_k": 50}},
     # nokeepai's Unbound v3.1 (refusals removed by its maker, plus a small add-on trained against looping) at Q5_K_M
-    # (20.1 GB); its card's temperature 0.6
-    "inkling2mini-unbound": {"repo": "nokeepai/Inkling-2-Mini-Unbound-GGUF", "quant": "Q5_K_M", "quants": ("Q5_K_M",),
+    # (20.1 GB), or Q4_K_M (17.8 GB: a 24 GB GPU with room for the context); its card's temperature 0.6
+    "inkling2mini-unbound": {"repo": "nokeepai/Inkling-2-Mini-Unbound-GGUF", "quant": "Q5_K_M",
+                             "quants": ("Q5_K_M", "Q4_K_M"),
                              "revision": "6b0dba38f61bee699689542ec2a9a82750f04341",
                              "files_by_quant": {"Q5_K_M": (("Inkling-2-Mini-Unbound-v3.1-Q5_K_M.gguf", 20136468000,
-                                                            "44de8d71fd7b3108d41938a2cbdf09dae4037276deaaf38d432343217f9322ff"),)},
+                                                            "44de8d71fd7b3108d41938a2cbdf09dae4037276deaaf38d432343217f9322ff"),),
+                                                "Q4_K_M": (("Inkling-2-Mini-Unbound-v3.1-Q4_K_M.gguf", 17782517280,
+                                                            "8234fa1ac69423f6370e4d32684b103b56286bb9ade33cdfd73fea1475ff99df"),)},
                              "folder": "", "prefix_tmpl": "Inkling-2-Mini-Unbound-v3.1-{q}.",
                              "model_name": "inkling-2-mini-unbound", "prefix": "inkling2mini-unbound",
-                             "title": "Inkling 2 Mini Unbound v3.1", "env": {}, "gb": 20, "pack_args": [],
+                             "title": "Inkling 2 Mini Unbound v3.1", "env": {}, "gb": 20, "gb_by_quant": {"Q4_K_M": 18},
+                             "pack_args": [],
                              "sampling": {"temperature": 0.6, "top_k": 50}},
     # huihui-ai's abliterated Inkling 2 Mini (2026-12-01, Apache-2.0; refusals removed by its maker in layers 8-12's
     # attention, the experts untouched, written into existing GGUFs): two of its files, each in a folder of the repo at a
@@ -654,6 +1119,29 @@ MODELS = {
                   "prefix": "bonsai27b", "title": "Ternary Bonsai 2.5 27B", "env": {}, "gb": 7, "pack_args": [],
                   "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 20},
                   "vram_ctx": BONSAI27_VRAM, "ffn_gb": BONSAI27_FFN_GB, "ram_min": 16, "gpu_min": 8},
+    # Loyal 6GB (LoyalAI; BETA): a dense qwen35 like bonsai27b (LOYAL6_* above); text only (no image projector in the
+    # repo); the card's sampling (its presence penalty 1.5 for tool conversations is left to the request).  The TQ1_0 file
+    # is rewritten as PTQ1_0 before the pack ("tq1_repack"); the draft block is Qwen3.8-27B's ("mtp_borrow")
+    "loyal6gb": {"repo": "LoyalAI/loyal-6gb", "quant": "TQ1_0", "quants": ("TQ1_0",), "revision": LOYAL6_REV,
+                 "files_by_quant": {"TQ1_0": (LOYAL6_FILE,)}, "quant_gb": {"TQ1_0": (6.35, True)}, "picks": ("TQ1_0",),
+                 "folder": "", "prefix_tmpl": "loyal-6gb", "model_name": "loyal-6gb", "prefix": "loyal6gb",
+                 "title": "Loyal 6GB", "env": {}, "gb": 7, "pack_args": [], "tq1_repack": True, "mtp_borrow": LOYAL6_MTP,
+                 "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 20}, "text_only": True,
+                 "vram_ctx": LOYAL6_VRAM, "ffn_gb": BONSAI27_FFN_GB, "ram_min": 16, "gpu_min": 8},
+    # Loyal 6GB CHiPS-Abliterated (Kujirachan's, Apache-2.0, a preview, 2026-12-17; BETA): Loyal 6GB with six tensors
+    # rewritten by CHiPS to reduce refusals (the outputs of attention / linear-attention blocks 19, 30, 35, 36, 38 and
+    # ffn_down 35), the rest of the file and its header byte for byte LoyalAI's.  TQ1_0: the same-size file, every weight
+    # still ternary (the edit rounded onto the trits); Q8_0-edits: the six tensors as Q8_0 (+0.21 GB), in the same
+    # rotated basis.  Run as loyal6gb (the TQ1_0 tensors rewritten as PTQ1_0, Qwen3.8-27B's NextN block borrowed).
+    "loyal6gb-chips": {"repo": "Kujirachan/Loyal-6GB-CHiPS-Abliterated-GGUF", "quant": "TQ1_0",
+                       "quants": ("TQ1_0", "Q8_0-edits"), "revision": LOYAL6_CHIPS_REV,
+                       "files_by_quant": {"TQ1_0": (LOYAL6_CHIPS_FILES[0],), "Q8_0-edits": (LOYAL6_CHIPS_FILES[1],)},
+                       "quant_gb": {"TQ1_0": (6.35, True), "Q8_0-edits": (6.56, True)}, "picks": ("TQ1_0",),
+                       "folder": "", "prefix_tmpl": "loyal-6gb-CHiPS-Abliterated", "model_name": "loyal-6gb-chips",
+                       "prefix": "loyal6gb-chips", "title": "Loyal 6GB CHiPS-Abliterated", "env": {}, "gb": 7,
+                       "pack_args": [], "tq1_repack": True, "mtp_borrow": LOYAL6_MTP,
+                       "sampling": {"temperature": 1.0, "top_p": 0.95, "top_k": 20}, "text_only": True,
+                       "vram_ctx": LOYAL6_VRAM, "ffn_gb": BONSAI27_FFN_GB, "ram_min": 16, "gpu_min": 8},
     # Qwen3.5-9B QSA (a dense qwen35 like the 27B, with a QSA indexer trained at home; BETA): zephel01's GGUFs, one file
     # a quant at the repo's top level, each with its NextN drafter.  The engine reads the QSA layers from the file (7
     # of 8 attention layers, layer 3 dense: compress_ratios 0) from v1.3.162; no env.  Text only: the file has no
@@ -899,6 +1387,9 @@ HF_TREE = "https://huggingface.co/api/models/{repo}/tree/main/{folder}"
 # what step 2 says about Inkling 2 Small (2026-11-29, RTX 5090 Gen4 x4 + 123 GB RAM, tier 89 GB, 64K, median of 3)
 INK2S_NOTE = ("Inkling 2 Small IQ2_XXS-mix on an RTX 5090 (PCIe Gen4 x4) + 123 GB RAM (RAM tier 89 GB): decode 31.2 "
               "tok/s after a 4K prompt, 28.8 after 32K; prompts 409 tok/s at 4K, 1,539 at 32K")
+# DeepSeek V4.1 Flash entries (one engine path: the RAM / prefill tiers and the drafter note of "v41")
+V41_KEYS = ("v41", "v41-1214", "v41-1214-gsq", "v41-1214-ud", "v41-1214-abl", "v41-1214-atomic", "v41-1214-maya")
+DSPARK_1214_KEYS = ("v41-1214", "v41-1214-gsq", "v41-1214-ud", "v41-1214-abl", "v41-1214-atomic", "v41-1214-maya")   # (--dspark: Lucebox's 1214 drafter)
 # a repo whose files setup takes at a fixed commit (a model entry's "revision"; its "files" pin the sizes and SHA-256)
 REVISIONS = {m["repo"]: m["revision"] for m in MODELS.values() if m.get("revision")}
 # (a quant from another repo - "quant_repo": Inkling 2 Mini's IQ4_NL from ggml-org - at its own pinned commit)
@@ -928,6 +1419,13 @@ DSPARK_REV = "57fae967d0c5dac1f32a444ea8884ec46459247b"
 DSPARK_FILE = ("DSpark-drafter-Q2K-Q8-MarkovQ8-0731.gguf", 6940214304,
                "d2025be3a4351f20d9f3d4c58eda9d8577cfda878bee7377bbb71af2087d9181")
 DSPARK_URL = "https://huggingface.co/{repo}/resolve/{rev}/{file}"
+# DeepSeek V4.1 Flash 1214's DSpark drafter (BETA): Lucebox's deepseek41-dflash-draft GGUF for the 1214 checkpoint
+# (the layout src/core/dspark.cu reads for V4.1; the dflash GGUFs of unsloth / AtomicChat / ggml-org are llama.cpp's
+# and are not read), with the chain threshold of the 1017 drafter's measurements
+DSPARK_1214 = {"repo": "Lucebox/DeepSeek-V4.1-Flash-1214-ROCMFP-GGUF", "rev": "8b218357ba980f6f20a235683ab4084b402a58a3",
+               "file": ("DeepSeek-V4.1-Flash-1214-DSpark-draft-Q2K-Q4K.gguf", 4923041440,
+                        "8c7f297ec5675c5c722c898ee9ce8370922012cc3c12aef7f829914a16ed034c"),
+               "env": {"STRATA_DS4_DSPARK_CHAIN": "0.6"}}
 # Qwen3.8-Flash-Next's DFlash 2 block drafter (v1.3.125, opt-in): nazeshinjite's Q8_0 GGUF of incoai's drafter (5 dense
 # layers over the target's layers 6/16/26/36/46; Apache-2.0), pinned to the commit it was measured with.  The engine
 # loads it from the config's STRATA_Q4X_DFLASH (src/core/dflash2.cu, ~0.76 GB of VRAM) in place of the MTP layer
@@ -955,12 +1453,30 @@ DFLASH_Q4_FILES = (("model.safetensors", 790326352, "50dd263ecee4e8e8ec26c1a7c3d
 DFLASH_Q4_GGUF = "Qwen4-35B-A3B-DFlash2-Q8_0.gguf"
 DFLASH_Q4_NOTE = ("RTX 5090, 512 greedy tokens: code 232.7 -> 374.1 tok/s (UD-Q4_K_XL), 250.5 -> 311.4 (UD-IQ2_XXS); "
                   "a 4K English prompt +7-20%; Japanese about even (-1 to -3%)")
+DFLASH_Q4_NOTE_HIP = ("Radeon AI PRO R9700, UD-Q4_K_XL, 512 greedy tokens, v1.3.255: code 99.8 -> 118.7 tok/s, Japanese "
+                      "99.5 -> 100.9")
+QWEN4_KEYS = ("qwen4-35b", "qwen4-35b-ggml", "dark-frost-35b", "langcohesive-35b", "qwen4-35b-gsq", "qwen4-35b-ja",
+              "qwen4-35b-unc")   # the qwen4exp models
+# the files with an MTP block of their own (--mtp); Dark-Frost-35B's is Qwen's 12-07 one and its default drafter
+QWEN4_MTP_IN_FILE = ("qwen4-35b", "dark-frost-35b", "langcohesive-35b", "qwen4-35b-gsq", "qwen4-35b-ja", "qwen4-35b-unc")
 MTP_Q4_DEFAULT = ("UD-IQ2_XXS",)   # the quants whose setup picks the MTP block over DFlash 2 (measured, RTX 5090)
 MTP_Q4_NOTE = ("RTX 5090, 512 greedy tokens, n-gram / DFlash 2 / MTP: UD-Q4_K_XL Japanese 217 / 226 / 254 tok/s, a 4K "
                "prompt 205 / 225 / 239, code 223 / 359 / 306; UD-IQ2_XXS 236 / 247 / 265, 237 / 260 / 282, 238 / 290 / 293")
 DFLASH_Q4_GB = 0.6   # (its VRAM: 0.50 GB loaded, measured, + the verify windows' 8 columns)
 # the VRAM each Qwen4-35B-A3B file takes all in VRAM (measured, RTX 5090, 32K context); others: not on by default
-QWEN4_VRAM_GB = {"UD-Q4_K_XL": 25.0, "UD-IQ2_XXS": 12.0, "Q4_K_M": 23.0}
+QWEN4_VRAM_GB = {"UD-Q4_K_XL": 25.0, "UD-IQ2_XXS": 12.0, "Q4_K_M": 23.0, "UD-IQ4_XS": 24.0, "Q4_K_M-Pro": 26.0, "IQ3_XXS": 19.0, "IQ2_S": 17.0, "IQ3_S": 20.0,
+                 "AD-IQ4_XS": 26.0, "AD-IQ3_S": 23.0, "AD-IQ2_XXS": 16.0, "AD-Q4_K_M": 28.0}
+# files a repo replaced in place (same name and size, new bytes): the current SHA-256 -> the earlier ones, which setup
+# keeps with a note instead of failing (they still run).  unsloth's Qwen4-35B-A3B shard 1, 2026-12-07: Qwen's new MTP
+# block (blk.40, "Update MTP weights (1207)"); the rest of the file as before
+SUPERSEDED_SHA = {
+    "df7f699db92f4950ec820c89925eb40d912ea6a4c3f0388610b37ffe8a9421e6":
+        ("c70ce391c1a6bb464837e52c5c5648292cb48b7ab38fb01b2238ed0676b97cb8",),   # UD-Q4_K_XL
+    "a3279790ac5ed52479275f9d7877f473f98261620541184d51a46d4414e2cc3b":
+        ("514843cfeff9b3d621db01b91ede4607b8796b2a3ad84a22120914bbc1cfa295",),   # UD-IQ2_XXS
+}
+SUPERSEDED_NOTE = {k: "Qwen's MTP block before its 2026-12-07 update; the new one drafts faster, the answers are the same"
+                   for k in SUPERSEDED_SHA}
 TOOL_TEMPLATES = ROOT / "ops" / "abyss-tools"
 MANAGED = ("abyss.sh", "common.sh")        # replaced when the template changes (the old one kept as .bak)
 ONCE = ("README.md", "README.ja.md")       # written only when missing: the user's own notes go there
@@ -1025,6 +1541,30 @@ def link_file(src: Path, dst: Path) -> str:
     return "copy"
 
 
+def same_file_linked(repo_dir: Path, mdir: Path, f) -> bool:
+    """A file another quant folder of the same repo already holds - checked against this SHA-256 before (its .sha256
+    mark) - is hard-linked here (with its mark) instead of downloaded again: AtomicChat's V4.1 1214 quants share one
+    110.6 GB Engram shard under each quant's own name.  False when there is none (or no hard link on this disk)."""
+    path, size, sha = f
+    if not sha or not repo_dir.is_dir():
+        return False
+    for mark in repo_dir.glob("*/*.sha256"):
+        src = mark.with_name(mark.name[:-len(".sha256")])
+        try:
+            if src.parent == mdir or not mark.read_text().startswith(sha + " ") or src.stat().st_size != size \
+                    or not marked(src, sha):
+                continue
+            dst = mdir / Path(path).name
+            mdir.mkdir(parents=True, exist_ok=True)
+            os.link(src, dst)
+            shutil.copyfile(mark, dst.with_name(dst.name + ".sha256"))
+        except OSError:
+            continue
+        S.ok(f"{dst.name}: the same file as {src.parent.name}/{src.name} (SHA-256), hard-linked - not downloaded again")
+        return True
+    return False
+
+
 def fetch_files(a, data: Path, groups) -> None:
     """Step 4's downloads: each (repo, local folder, files from quant_files) - a file already there (or in a plain
     mirror of the repo, link_mirror) is not fetched again, the rest is asked once for all (or --download-model); every
@@ -1034,6 +1574,8 @@ def fetch_files(a, data: Path, groups) -> None:
         total = sum(f[1] for f in files)
         S.say(f"  {repo}: {len(files)} file{'s' if len(files) != 1 else ''}, {total / 1e9:.1f} GB -> {mdir}")
         missing = [f for f in files if not (mdir / Path(f[0]).name).exists()]
+        if missing:
+            missing = [f for f in missing if not same_file_linked(data / "models" / repo, mdir, f)]
         if missing and link_mirror(data / "models" / repo, mdir, [f[0] for f in missing]):
             S.ok(f"the files are in {data / 'models' / repo} (a mirror of the repo): linked into {mdir}")
             missing = []
@@ -1051,8 +1593,16 @@ def fetch_files(a, data: Path, groups) -> None:
             if dst.exists() and not S.done(dst) and size and dst.stat().st_size == size:
                 S.mark(dst)    # put there by hand (a browser download, a gated repo): the size matches, SHA-256 below
             S.download(hf_file(repo, path), dst, dst.name)
-            if sha and not verified(dst, sha):
+            if not sha:
+                continue
+            olds = SUPERSEDED_SHA.get(sha, ())
+            got = verified_any(dst, (sha,) + olds) if olds else (sha if verified(dst, sha) else None)
+            if got is None:
                 S.fail(f"{dst.name} does not match Hugging Face's SHA-256", "delete it and run again")
+            if got != sha:
+                # an earlier upload of the same file, downloaded before the repo replaced it: it still runs
+                S.warn(f"{dst.name} is the earlier upload ({SUPERSEDED_NOTE.get(sha, 'superseded')}); it is kept - "
+                       "delete it and run setup again for the current one")
         S.check_shards([mdir / Path(f[0]).name for f in files])
     S.ok("every file checked")
 
@@ -1078,6 +1628,71 @@ def overlay_links(mdir: Path, first: str, base_dir: Path, base_files) -> list[Pa
     return out
 
 
+def ja_overlay_step(a, data: Path, model: dict, quant: str, mdir: Path) -> list:
+    """Qwen4-35B-A3B-ja-clean: the base's files (qwen4-35b at the same quant, in its own folder: a base set up before
+    is only checked), the fine-tune's safetensors shards that hold the re-trained tensors (data/models/<repo>, shared
+    by the quants), then tools/q4_overlay.py writes them over the base's shard 1 into mdir and links the base's n-gram
+    table beside it.  Returns the step's file list, the written shard 1 first (what the pack and images read)."""
+    bm = MODELS[model["ja_overlay"]]
+    bfiles = list(bm["files_by_quant"][quant])
+    bdir = data / "models" / bm["repo"] / quant
+    hdir = data / "models" / model["repo"]
+    S.say(f"  {model['title']} is {bm['title']} {quant} with 17 tensors re-trained: both are needed")
+    fetch_files(a, data, [(bm["repo"], bdir, bfiles)])
+    hf = list(model["hf_files"])
+    hdir.mkdir(parents=True, exist_ok=True)
+    todo = [f for f in hf if not (hdir / f[0]).exists() or not marked(hdir / f[0], f[2])]
+    if todo:
+        S.say(f"  {model['repo']}: {len(hf)} files, {sum(f[1] for f in hf) / 1e9:.1f} GB -> {hdir}")
+        if not a.download_model and S.ask("  Download them now?", ["y", "n"], "n", a.yes) != "y":
+            S.fail("the fine-tune's shards are not downloaded", f"run again with --download-model, or put them into {hdir}")
+    for path, size, sha in hf:
+        dst = hdir / path
+        if dst.exists() and not S.done(dst) and dst.stat().st_size == size:
+            S.mark(dst)
+        S.download(hf_file(model["repo"], path), dst, dst.name)
+        if not verified(dst, sha):
+            S.fail(f"{dst.name} does not match Hugging Face's SHA-256", "delete it and run again")
+    S.ok(f"{model['repo']}: the {len(hf) - 1} shards checked")
+    mdir.mkdir(parents=True, exist_ok=True)
+    first = model["prefix_tmpl"].format(q=quant) + "00001-of-00002.gguf"
+    out = mdir / first
+    if not out.exists():
+        tmp = out.with_name(out.name + ".part")
+        S.run([sys.executable, ROOT / "tools" / "q4_overlay.py", bdir / Path(bfiles[0][0]).name, hdir, tmp,
+               f"--name={model['title']} {quant}"], quiet=True)
+        tmp.rename(out)
+    S.check_shards([out])
+    for path, _, _ in bfiles[1:]:   # (unsloth's n-gram table, read from there)
+        link_file(bdir / Path(path).name, mdir / Path(path).name)
+    S.ok(f"{first}: {bm['title']} {quant} with ja-clean's tensors ({mdir})")
+    return [(first, 0, "")] + [(Path(p).name, s, h) for p, s, h in bfiles[1:]]
+
+
+def repair_step(a, data: Path, model: dict, mdir: Path, files: list) -> tuple[Path, list]:
+    """AtomicChat's Qwen4-35B-A3B-Uncensored: its Repair LoRA (rank 8 on output.weight) merged into shard 1 by
+    tools/q4_lora_merge.py, into <quant>-repair/ beside the plain files, with shard 2 (the n-gram table) linked there.
+    Abyss has no run-time LoRA; the merge is llama.cpp's --lora written once (KL 0.00006 against it, 2026-12-13).
+    Returns the folder and the file list the pack and the images read, the merged shard 1 first."""
+    path, size, sha = model["repair_lora"]
+    lora = mdir / path
+    fetch_files(a, data, [(model["repo"], mdir, [(path, size, sha)])])
+    rdir = mdir.with_name(mdir.name + "-repair")
+    rdir.mkdir(parents=True, exist_ok=True)
+    first = Path(files[0][0]).name
+    out = rdir / first
+    if not out.exists():
+        tmp = out.with_name(out.name + ".part")
+        S.run([sys.executable, ROOT / "tools" / "q4_lora_merge.py", mdir / first, lora, tmp,
+               f"--name={model['title']} {mdir.name} + Repair LoRA"], quiet=True)
+        tmp.rename(out)
+    S.check_shards([out])
+    for p, _, _ in files[1:]:
+        link_file(mdir / Path(p).name, rdir / Path(p).name)
+    S.ok(f"{first}: the Repair LoRA merged ({rdir}; --no-repair: the file as it is)")
+    return rdir, [(first, 0, "")] + [(Path(p).name, s_, h) for p, s_, h in files[1:]]
+
+
 def sha256_of(path: Path) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -1089,18 +1704,31 @@ def sha256_of(path: Path) -> str:
     return h.hexdigest()
 
 
-def verified(path: Path, sha: str) -> bool:
-    """The file matches Hugging Face's SHA-256 (a <name>.sha256 mark keeps the answer while the file is unchanged)."""
+def marked(path: Path, sha: str) -> bool:
+    """An earlier check found the file matching this SHA-256 and the file has not changed since (no reading)."""
     mark = path.with_name(path.name + ".sha256")
     st = path.stat()
-    key = f"{sha} {st.st_size} {int(st.st_mtime)}"
-    if mark.exists() and mark.read_text().strip() == key:
-        return True
+    return mark.exists() and mark.read_text().strip() == f"{sha} {st.st_size} {int(st.st_mtime)}"
+
+
+def verified(path: Path, sha: str) -> bool:
+    """The file matches Hugging Face's SHA-256 (a <name>.sha256 mark keeps the answer while the file is unchanged)."""
+    return verified_any(path, (sha,)) == sha
+
+
+def verified_any(path: Path, shas) -> str | None:
+    """Which of these SHA-256s the file matches (the file read once at most; a <name>.sha256 mark keeps the answer
+    while the file is unchanged), or None."""
+    for sha in shas:
+        if marked(path, sha):
+            return sha
+    st = path.stat()
     S.say(f"  checking {path.name} ({st.st_size / 1e9:.1f} GB) ...")
-    if sha256_of(path) != sha:
-        return False
-    mark.write_text(key)
-    return True
+    got = sha256_of(path)
+    if got not in shas:
+        return None
+    path.with_name(path.name + ".sha256").write_text(f"{got} {st.st_size} {int(st.st_mtime)}")
+    return got
 
 
 def cuda_archs(arch: str | None, gpus) -> str:
@@ -1324,6 +1952,32 @@ def write_config(name: str, pack: Path, ctx: int, port: int | None, rewrite: boo
     return cfg, run
 
 
+# the run-time refusal-direction edits Abyss ships (--abl-build on zephel01's IQ2_XXS 132G of each; one a base model:
+# measured on other quants of it too - docs/UNCENSOR.md)
+ABL_FILES = {"v41": "dsv41-1017.abl", "v41-1214": "dsv41-1214.abl", "v41-1214-gsq": "dsv41-1214.abl",
+             "v41-1214-ud": "dsv41-1214.abl", "v41-1214-atomic": "dsv41-1214.abl", "v41-1214-maya": "dsv41-1214.abl"}
+
+
+def uncensor_step(a, cfg: Path) -> None:
+    """--uncensor / --no-uncensor: the config's "uncensor" (the server passes it as --uncensor; requests switch it)."""
+    c = json.loads(cfg.read_text(encoding="utf-8"))
+    if a.no_uncensor:
+        if c.pop("uncensor", None) is not None:
+            cfg.write_text(json.dumps(c, indent=1) + "\n", encoding="utf-8")
+        S.ok(f"{cfg.name}: no refusal-direction edit")
+        return
+    f = ABL_FILES.get(a.model)
+    if f is None:
+        S.warn("--uncensor: Abyss ships the edit for DeepSeek V4.1 1017 and 1214 only (" +
+               ("this one is abliterated already" if a.model == "v41-1214-abl" else
+                "for this model make one with --abl-build: docs/UNCENSOR.md") + "); the config stays as it is")
+        return
+    c["uncensor"] = str(ROOT / "data" / "abl" / f)
+    cfg.write_text(json.dumps(c, indent=1) + "\n", encoding="utf-8")
+    S.ok(f"{cfg.name}: the refusal-direction edit data/abl/{f} on (a request with \"uncensor\": false runs without it; "
+         "--no-uncensor takes it out)")
+
+
 def ling_nextn_step(first: Path, pack: Path) -> None:
     """Ling-3.2-air: the GGUF's NextN block (blk.42) into <pack>/nextn.gguf, the file STRATA_LING_MTP=1 drafts with
     (bartowski's Q4_0 experts repacked to Q5_0 with the same values, no ggml; ~2.1 GB).  Drafting stays off by default
@@ -1363,7 +2017,7 @@ def vram_tier_env(model: str, backend: str, vram_gb: float, ram_gb: float) -> di
         return env
     if model == "glm" and ram_gb >= 80 and vram_gb >= 11.5:
         env["STRATA_GLM_WINDOW"] = "2"
-    if vram_gb < 20 and (model == "v41" or (model == "v4" and ram_gb >= 80)):
+    if vram_gb < 20 and (model in V41_KEYS or (model == "v4" and ram_gb >= 80)):
         env["STRATA_GLM_PREFILL_DENSE_TIER"] = "1"
     return env
 
@@ -1399,7 +2053,7 @@ def gemma4_context(vram_gb: float) -> int:
     return 131072 if vram_gb >= 19.5 else 65536
 
 
-def dspark_step(a, data: Path, cfg: Path, fresh: bool, had: str | None, gpus, backend: str) -> None:
+def dspark_step(a, data: Path, cfg: Path, fresh: bool, had: str | None, gpus, backend: str, spec: dict | None = None) -> None:
     """The DSpark drafter: --dspark downloads it (SHA-256 checked) and names it in the config's env; --no-dspark takes
     it out.  A new config asks (default no); a config that has it keeps it - also through --rewrite-config."""
     conf = json.loads(cfg.read_text(encoding="utf-8"))
@@ -1430,8 +2084,12 @@ def dspark_step(a, data: Path, cfg: Path, fresh: bool, had: str | None, gpus, ba
         env["STRATA_DS4_DSPARK"] = had
         save(f"DSpark drafter: on, as before ({had})")
         return
-    name, size, sha = DSPARK_FILE
-    dst = data / "models" / DSPARK_REPO / name
+    repo, rev, (name, size, sha) = (spec["repo"], spec["rev"], spec["file"]) if spec else (DSPARK_REPO, DSPARK_REV, DSPARK_FILE)
+    dst = data / "models" / repo / name
+    if spec and not a.dspark:   # (V4.1 1214, BETA: opt-in, no question)
+        S.ok(f"DSpark drafter: off (./setup-deepseek.sh --model {a.model} --dspark downloads Lucebox's 1214 drafter, "
+             f"{size / 1e9:.1f} GB, and turns it on - BETA)")
+        return
     if not a.dspark:
         if not fresh:
             S.ok("DSpark drafter: off (./setup-deepseek.sh --dspark downloads it, 6.9 GB, and turns it on)")
@@ -1446,10 +2104,11 @@ def dspark_step(a, data: Path, cfg: Path, fresh: bool, had: str | None, gpus, ba
             S.ok("DSpark drafter: off (./setup-deepseek.sh --dspark turns it on later)")
             return
     S.say(f"  {name}, {size / 1e9:.2f} GB -> {dst.parent}")
-    S.download(DSPARK_URL.format(repo=DSPARK_REPO, rev=DSPARK_REV, file=name), dst, name)
+    S.download(DSPARK_URL.format(repo=repo, rev=rev, file=name), dst, name)
     if not verified(dst, sha):
         S.fail(f"{dst.name} does not match Hugging Face's SHA-256", "delete it and run again")
     env["STRATA_DS4_DSPARK"] = str(dst)
+    env.update((spec or {}).get("env", {}))
     save(f"DSpark drafter on in {cfg.name} (STRATA_DS4_DSPARK)")
 
 
@@ -1615,8 +2274,8 @@ def dflash27_step(a, data: Path, cfg: Path, gpus, fits: bool, drafter: dict | No
 
 
 def dflash_q4_step(a, data: Path, cfg: Path, gpus, backend: str, quant: str) -> None:
-    """Qwen4-35B-A3B's DFlash 2 drafter, on by default where the whole file and the drafter fit in one NVIDIA GPU's
-    VRAM: the checkpoint downloaded (SHA-256 checked), converted to the GGUF the engine reads and named in the config's
+    """Qwen4-35B-A3B's DFlash 2 drafter, on by default where the whole file and the drafter fit in one GPU's VRAM - an
+    NVIDIA GPU, or an AMD card with VRAM of its own (an APU's shared memory: not measured, off): the checkpoint downloaded (SHA-256 checked), converted to the GGUF the engine reads and named in the config's
     env; --no-dflash takes it out (the files stay), --dflash sets it up on a smaller GPU too."""
     conf = json.loads(cfg.read_text(encoding="utf-8"))
     env = conf.setdefault("env", {})
@@ -1641,17 +2300,18 @@ def dflash_q4_step(a, data: Path, cfg: Path, gpus, backend: str, quant: str) -> 
         return
     need = QWEN4_VRAM_GB.get(quant)
     vram = (gpus[0].get("vram_gb") or 0.0) if gpus else 0.0
-    fits = backend == "cuda" and need is not None and vram - need >= 1.5 + DFLASH_Q4_GB
+    own_vram = backend == "cuda" or (backend == "hip" and bool(gpus) and not _shared_memory(gpus[0]))
+    fits = own_vram and need is not None and vram - need >= 1.5 + DFLASH_Q4_GB
     if not a.dflash and not fits:
         S.ok(f"DFlash 2 drafter: off - the {quant} file and the drafter (~{DFLASH_Q4_GB} GB) do not both fit in this "
              "GPU's VRAM, or not measured there (--dflash sets it up anyway)")
         return
-    if backend != "cuda":
-        S.ok("DFlash 2 drafter: NVIDIA only")
+    if backend not in ("cuda", "hip"):
+        S.ok("DFlash 2 drafter: NVIDIA / AMD only")
         return
     src = data / "models" / DFLASH_Q4_REPO
     S.say("  RadixArk's DFlash 2 drafter proposes up to 7 tokens a step (the answers are still the model's own):")
-    S.say("  " + DFLASH_Q4_NOTE + " (--no-dflash: off)")
+    S.say("  " + (DFLASH_Q4_NOTE_HIP if backend == "hip" else DFLASH_Q4_NOTE) + " (--no-dflash: off)")
     for name, size, sha in DFLASH_Q4_FILES:
         dst = src / name
         S.say(f"  {name}, {size / 1e9:.2f} GB -> {src}")
@@ -1690,8 +2350,8 @@ def mtp_q4_step(a, cfg: Path, model_key: str, quant: str = "", backend: str = "c
             del env["STRATA_Q4X_MTP"]
             save(f"MTP drafter off in {cfg.name}")
         return False
-    default = (model_key == "qwen4-35b" and quant in MTP_Q4_DEFAULT and backend == "cuda" and len(gpus or [None]) <= 1
-               and not getattr(a, "dflash", False))
+    default = ((model_key == "qwen4-35b" and quant in MTP_Q4_DEFAULT or model_key in ("dark-frost-35b", "qwen4-35b-gsq", "qwen4-35b-ja", "qwen4-35b-unc"))
+               and backend == "cuda" and len(gpus or [None]) <= 1 and not getattr(a, "dflash", False))
     if getattr(a, "dflash", False):
         if have:
             del env["STRATA_Q4X_MTP"]
@@ -1701,7 +2361,7 @@ def mtp_q4_step(a, cfg: Path, model_key: str, quant: str = "", backend: str = "c
         if have:
             S.ok(f"MTP drafter: on (STRATA_Q4X_MTP={have}; --no-mtp: off)")
         return bool(have)
-    if model_key != "qwen4-35b":
+    if model_key not in QWEN4_MTP_IN_FILE:
         S.warn("--mtp: ggml-org's model files carry no MTP block - download its mtp-Qwen4-35B-A3B-Q8_0.gguf and set "
                "STRATA_Q4X_MTP=<that file> in the config (docs/MANUAL.md, Qwen4-35B-A3B)")
         return False
@@ -1970,7 +2630,8 @@ def side_file(a, repo: str, path: str, mdir: Path, what: str, known: tuple | Non
     """A file of the model's repo beside the GGUF (unsloth's MTP/ block, the mmproj): size and SHA-256 from Hugging
     Face's file list (or `known`, a pinned entry's (path, size, sha256) - downloaded at the pinned commit), checked
     after the download like the model's files.  A pinned one already in a plain mirror of the repo (the folder above the
-    quant's) is linked, not fetched again.  Returns where it is."""
+    quant's), or checked beside another quant or model in the data folder, is linked, not fetched again.  Returns where
+    it is."""
     if known:
         got = [known]
     else:
@@ -1982,6 +2643,13 @@ def side_file(a, repo: str, path: str, mdir: Path, what: str, known: tuple | Non
     dst = mdir / path
     if known and not dst.exists() and (mdir.parent / path).is_file() and (mdir.parent / path).stat().st_size == size:
         link_file(mdir.parent / path, dst)
+    if known and sha and not dst.exists() and len(mdir.parents) > 2:
+        # the same pinned file set up before beside another quant or model (Loyal 6GB and both CHiPS files borrow one
+        # NextN block) and checked there: linked, not fetched again
+        for other in sorted(mdir.parents[2].glob(f"*/*/*/{path}")):
+            if other.is_file() and other.stat().st_size == size and marked(other, sha):
+                link_file(other, dst)
+                break
     if not dst.exists() or dst.stat().st_size != size:
         S.say(f"  {what}: {path}, {size / 1e9:.2f} GB")
         if not a.download_model and S.ask("  Download it now?", ["y", "n"], "n", a.yes) != "y":
@@ -1991,6 +2659,24 @@ def side_file(a, repo: str, path: str, mdir: Path, what: str, known: tuple | Non
     if dst.stat().st_size != size or (sha and not verified(dst, sha)):
         S.fail(f"{dst.name} does not match Hugging Face's size / SHA-256", "delete it and run again")
     S.ok(f"{path} checked")
+    return dst
+
+
+def tq1_repack_name(src: Path) -> Path:
+    """The PTQ1_0 copy of a TQ1_0 GGUF beside it (tools/tq1_repack.py's output): <stem>-PTQ1_0.gguf."""
+    return src.with_name(src.stem + "-PTQ1_0.gguf")
+
+
+def tq1_repack_step(src: Path) -> Path:
+    """Loyal 6GB: its TQ1_0 tensors rewritten as PTQ1_0 once (the same ternary values; ~1.5 minutes, +0.19 GB), kept
+    beside the downloaded file, which stays as it is (its SHA-256 is the repo's).  Made again when the source is newer."""
+    dst = tq1_repack_name(src)
+    if dst.exists() and dst.stat().st_mtime >= src.stat().st_mtime:
+        S.ok(f"{dst.name} (the TQ1_0 tensors as PTQ1_0, already made)")
+        return dst
+    S.say(f"  rewriting {src.name}'s TQ1_0 tensors as PTQ1_0 (lossless, the form the engine reads; ~1-2 minutes) ...")
+    S.run([sys.executable, ROOT / "tools" / "tq1_repack.py", "--gguf", src, "--out", dst], quiet=True)
+    S.ok(f"{dst.name} written")
     return dst
 
 
@@ -2073,8 +2759,10 @@ def vision_27b_step(a, repo: str, mdir: Path, gguf: Path, cfg: Path, gpus, backe
     S.ok(f"images: {M.VEXE} with {mmproj.name} ({cfg.name})")
 
 
-def vision_ink_step(a, data: Path, gguf: Path, cfg: Path, gpus, backend: str) -> None:
-    """Inkling 2 Mini reads images: ggml-org's mmproj-Inkling-2-Mini-BF16.gguf (0.64 GB, at the pinned commit, size and
+def vision_ink_step(a, data: Path, gguf: Path, cfg: Path, gpus, backend: str, pin: dict | None = None,
+                    prep: str = "inkling2v") -> None:
+    """(pin=QWEN4_MMPROJ, prep="qwen3vl_merger": Qwen4-35B-A3B and its derivatives, unsloth's mmproj-BF16.gguf, 0.90 GB,
+    the same way.)  Inkling 2 Mini reads images: ggml-org's mmproj-Inkling-2-Mini-BF16.gguf (0.64 GB, at the pinned commit, size and
     SHA-256 checked) and abyss-vision's inkling2v encoder (compiled with the engine) - asked, default yes.  The file goes
     to <data>/models/ggml-org/Inkling-2-Mini-GGUF/ once, for every quant.  The encoder starts while a request's pictures
     are encoded, in GPU memory the model lends it, as Ling-3.2-air's does.  --no-vision, an AMD GPU, more than one GPU
@@ -2095,8 +2783,9 @@ def vision_ink_step(a, data: Path, gguf: Path, cfg: Path, gpus, backend: str) ->
     if conf.get("vision") and Path(conf["vision"].get("mmproj", "")).exists():
         S.ok(f"images: {conf['vision']['mmproj']} (already set up)")
         return
-    fname, size, sha = INK2M_MMPROJ["file"]
-    dst = data / "models" / INK2M_MMPROJ["repo"] / fname
+    pin = pin or INK2M_MMPROJ
+    fname, size, sha = pin["file"]
+    dst = data / "models" / pin["repo"] / fname
     if not (dst.exists() and dst.stat().st_size == size):
         if S.ask(f"  Set up images (the vision encoder's weights: a {size / 1e9:.2f} GB download, once)?", ["y", "n"],
                  "y", a.yes) != "y":
@@ -2106,11 +2795,11 @@ def vision_ink_step(a, data: Path, gguf: Path, cfg: Path, gpus, backend: str) ->
             S.ok("images: not downloaded - the model reads text only (setup again asks)")
             return
         dst.parent.mkdir(parents=True, exist_ok=True)
-        S.download(HF_FILE.replace("/main/", "/" + INK2M_MMPROJ["revision"] + "/").format(repo=INK2M_MMPROJ["repo"],
-                                                                                          path=fname), dst, fname)
+        S.download(HF_FILE.replace("/main/", "/" + pin["revision"] + "/").format(repo=pin["repo"], path=fname), dst,
+                   fname)
     if dst.stat().st_size != size or not verified(dst, sha):
         S.fail(f"{dst.name} does not match Hugging Face's size / SHA-256", "delete it and run again")
-    conf["vision"] = {"exe": str(exe), "mmproj": str(dst), "model": str(gguf), "gpu": True, "prep": "inkling2v"}
+    conf["vision"] = {"exe": str(exe), "mmproj": str(dst), "model": str(gguf), "gpu": True, "prep": prep}
     cfg.write_text(json.dumps(conf, indent=1) + "\n", encoding="utf-8")
     S.ok(f"images: {exe.name} with {dst.name} ({cfg.name})")
 
@@ -2149,10 +2838,10 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Set up DeepSeek V4 Flash / V4.1 Flash 1017 on Abyss")
     ap.add_argument("--model", choices=tuple(MODELS), default="v4", help="v4: DeepSeek V4 Flash 0731 (unsloth's GGUF, "
                     "the default); v41: DeepSeek V4.1 Flash 1017 (zephel01's LDLQ GGUF for a 32 GB GPU + 96 GB RAM, BETA); "
-                    "ornith: Ornith-1.5-122B, ornith35: Ornith-1.5-35B-A3B (the official Q4_K_M, for an 8-16 GB GPU), cyber-tiel-35b: Cyber-Tiel-Coder-35B-A3B (peculiar-ragdoll's security / coding fine-tune of Ornith-35B: its UD-Q4_K_XL, a 24-32 GB GPU, or a 12-16 GB GPU + 32 GB RAM, or UD-IQ3_XXS for a 16 GB GPU), qwen4-35b: Qwen4-35B-A3B (BETA, text only: unsloth's UD-Q4_K_XL, all in VRAM on a 32 GB GPU (~25 GB), on smaller GPUs the rest of the experts in RAM, or UD-IQ2_XXS, ~12 GB, for a 16 GB GPU; the n-gram table read from the SSD, not VRAM), qwen4-35b-ggml: the same, ggml-org's Q4_K_M (or Q8_0), laguna: Laguna-S-2.1 (unsloth's UD-IQ4_XS, a 16-32 GB GPU + 64 GB RAM), inkling2mini: Inkling 2 Mini (unsloth's UD-Q4_K_XL, a 12-32 GB GPU + 32 GB RAM, or UD-IQ3_XXS for an 8-16 GB GPU; images too), inkling2mini-abl: the same abliterated (orcarouter's Mix-16G, a 16-24 GB GPU), inkling2mini-3d: the same fine-tuned for Three.js scenes (ccore's Q4_K_M, a 24-32 GB GPU, or a 12-16 GB GPU + 32 GB RAM; images too), inkling2mini-gsq: the same, ISTA-DASLab's GSQ-RCO IQ3_S (a 12-16 GB GPU; images too), inkling2mini-unc: the same uncensored (AtomicChat's AD-Q4_K, a 24-32 GB GPU, or a 12-16 GB GPU + 32 GB RAM; images too), inkling2mini-cyber: the same fine-tuned for security work (sergiogmn's IQ4_NL, the same GPUs, or AP-Q3_K_XL for a 16 GB GPU, Q6_K / Q8_0 for a 32 GB GPU; images too), inkling2mini-unbound: the same with refusals removed (nokeepai's Unbound v3.1 Q5_K_M, a 24-32 GB GPU, or a 12-16 GB GPU + 32 GB RAM; images too), inkling2mini-huihui: the same abliterated by huihui-ai (ggml-org's IQ4_NL with its edit, the same GPUs; images too), inkling2mini-huihui-gsq: the same over ISTA-DASLab's GSQ-RCO IQ3_S (a 12-16 GB GPU; images too), inkling2mini-ora: the same, Ora Computing's 2.6bpw or 2.4bpw (an 8-12 GB GPU; images too), inkling2mini-jp: huihui-ai's abliterated one tuned for Japanese by Aikimi (a test version: its UD-Q4_K_XL, a 24-32 GB GPU, or a 12-16 GB GPU + 32 GB RAM, or UD-Q3_K_XL for a 16 GB GPU; images too), inkling2mini-dsflash: the same fine-tuned on DeepSeek V4.1 Flash's reasoning (Jackrong's Q4_K_M, a 24-32 GB GPU, or a 12-16 GB GPU + 32 GB RAM, or Q6_K for a 32 GB GPU; images too), inkling2small: Inkling 2 Small (peasantsmith's IQ2_XXS-mix, a 32 GB GPU + 96-128 GB RAM, the rest from the SSD; NVIDIA only, text only), ling32air: Ling-3.2-air (bartowski's Q4_K_M, a 24-32 GB GPU + 64-96 GB RAM, or IQ3_XS for a 24 GB GPU + 64 GB RAM; BETA, images too), qwen38-27b: Qwen3.8-27B (unsloth's UD-Q4_K_XL, an 8 GB+ GPU, the FFN partly in RAM under 20 GB), orcacyber-nano: OrcaCyber-Nano-1.0 (orcarouter's Qwen3.8-27B for security work: its Mix-13G, an 8 GB+ GPU as qwen38-27b; images too), orcasaq2-cyber-unc: OrcaSAQ-2-Cyber-27B-Uncensored (orcarouter's Qwen3.8-27B, refusals removed by its maker: its 15.7 GB file, an 8 GB+ GPU as qwen38-27b; text only), qwen38-27b-cyber: Qwen3.8-27B-Uncensored-Cyber (philbert440's Qwen3.8-27B, refusals removed by its maker: its Q4_K_M, an 8 GB+ GPU as qwen38-27b, or Q8_0; text only), bonsai27b: Ternary Bonsai 2.5 27B (prism-ml's PTQ1_0, an 8 GB+ GPU, text only, BETA), qwen35-9b-qsa: Qwen3.5-9B QSA (zephel01's Q4_K_M, an 11 GB+ GPU, text only), ornith-9b-qsa: Ornith-1.5-9B QSA (the same, text only), mimo-9b: MiMo-V2.6-Distill-Qwen-9B (bartowski's Q4_K_M, an 11 GB+ GPU, text only), mimo-9b-qsa: the same with a QSA indexer (zephel01's), cyber-ornith-9b: Cyber-Ornith-1.5-9B-OBLITERATED (mradermacher's i1-Q4_K_M, an 11 GB+ GPU, text only), sensenova-loop-9b: SenseNova-Loop-9B (guideboardlabs' Q4_K_M, a 10 GB+ GPU, text only), qwen35: Qwen3.5-122B-A10B (zephel01's IQ3_XXS for a 16 GB GPU + 64 GB RAM), memt-flash: MemT-1.0-Flash (native memory, BETA, NVIDIA only: zephel01's overlay over the v4 32G96G L97 shards, which it sets up too, a 32 GB GPU + 96 GB RAM), memt-nano: MemT-1.0-Nano (native memory, BETA, NVIDIA only: zephel01's Q4_K_M, an 8-32 GB GPU), hy4: Hy4-flash (BETA, NVIDIA only, text only: zephel01's 32G96G, a 32 GB GPU + 96 GB RAM), xing41: Xing4.1-Preview (BETA, NVIDIA only, text only: zephel01's 32G96G, a 32 GB GPU + 96 GB RAM), raon: Raon-1 mini (BETA, NVIDIA only, text only: KRAFTON's Q4_K_M, an 8-32 GB GPU), hymt3: Hy-MT3-30B-A3B (Tencent's translation model, BETA, NVIDIA only, text only: its Q4_K_M or Q8_0, an 8-32 GB GPU), giga4: GigaChat4-37B-A4B (BETA, NVIDIA only, text only, noncommercial use by individuals: ai-sage's Q4_K_M, an 8-32 GB GPU), ernie55: ERNIE-5.5-Flash-Preview (BETA, NVIDIA only, text only: Xylolabs' IQ2_XXS, a 24-32 GB GPU + 64 GB RAM; the prompt read a token at a time), gemma4: Gemma 4 26B-A4B (BETA, NVIDIA only, text only: unsloth's UD-Q4_K_XL, a 12-24 GB GPU + 32 GB RAM); "
+                    "ornith: Ornith-1.5-122B, ornith35: Ornith-1.5-35B-A3B (the official Q4_K_M, for an 8-16 GB GPU), cyber-tiel-35b: Cyber-Tiel-Coder-35B-A3B (peculiar-ragdoll's security / coding fine-tune of Ornith-35B: its UD-Q4_K_XL, a 24-32 GB GPU, or a 12-16 GB GPU + 32 GB RAM, or UD-IQ3_XXS for a 16 GB GPU), qwen4-35b: Qwen4-35B-A3B (BETA, images too on NVIDIA: unsloth's UD-Q4_K_XL, all in VRAM on a 32 GB GPU (~25 GB), on smaller GPUs the rest of the experts in RAM, or UD-IQ2_XXS, ~12 GB, for a 16 GB GPU; the n-gram table read from the SSD, not VRAM), qwen4-35b-ggml: the same, ggml-org's Q4_K_M (or Q8_0), dark-frost-35b: Dark-Frost-35B (Blackfrost-AI's Qwen4-35B-A3B derivative, experimental: its UD-IQ4_XS, a 32 GB GPU; agree to the repo's terms on Hugging Face first), langcohesive-35b: Qwen4-35B-A3B-LangCohesive-v3.7 (pentacoxian-dev's: its Q4_K_M-Pro, a 32 GB GPU), qwen4-35b-gsq: Qwen4-35B-A3B, ISTA-DASLab's GSQ-RCO IQ3_XXS (a 24 GB GPU; IQ2_S for a 20 GB GPU, or IQ3_S; MTP drafts), qwen4-35b-ja: Qwen4-35B-A3B-ja-clean (skillbridge's fine-tune for answers that stay in Japanese, over unsloth's UD-Q4_K_XL, or UD-IQ2_XXS for a 16 GB GPU; MTP drafts, images too on NVIDIA), qwen4-35b-unc: Qwen4-35B-A3B Uncensored (AtomicChat's, refusals edited out by its maker: its AD-IQ4_XS, a 32 GB GPU (~26 GB), or AD-IQ3_S for a 24 GB GPU, AD-IQ2_XXS for a 16-20 GB GPU, AD-Q4_K_M for a 32 GB GPU; the Repair LoRA merged, MTP drafts, images too on NVIDIA), laguna: Laguna-S-2.1 (unsloth's UD-IQ4_XS, a 16-32 GB GPU + 64 GB RAM), inkling2mini: Inkling 2 Mini (unsloth's UD-Q4_K_XL, a 12-32 GB GPU + 32 GB RAM, or UD-IQ3_XXS for an 8-16 GB GPU; images too), inkling2mini-abl: the same abliterated (orcarouter's Mix-16G, a 16-24 GB GPU), inkling2mini-3d: the same fine-tuned for Three.js scenes (ccore's Q4_K_M, a 24-32 GB GPU, or a 12-16 GB GPU + 32 GB RAM; images too), inkling2mini-gsq: the same, ISTA-DASLab's GSQ-RCO IQ3_S (a 12-16 GB GPU; images too), inkling2mini-unc: the same uncensored (AtomicChat's AD-Q4_K, a 24-32 GB GPU, or a 12-16 GB GPU + 32 GB RAM; images too), inkling2mini-cyber: the same fine-tuned for security work (sergiogmn's IQ4_NL, the same GPUs, or AP-Q3_K_XL for a 16 GB GPU, Q6_K / Q8_0 for a 32 GB GPU; images too), inkling2mini-unbound: the same with refusals removed (nokeepai's Unbound v3.1 Q5_K_M, a 24-32 GB GPU, or a 12-16 GB GPU + 32 GB RAM, or Q4_K_M; images too), inkling2mini-huihui: the same abliterated by huihui-ai (ggml-org's IQ4_NL with its edit, the same GPUs; images too), inkling2mini-huihui-gsq: the same over ISTA-DASLab's GSQ-RCO IQ3_S (a 12-16 GB GPU; images too), inkling2mini-ora: the same, Ora Computing's 2.6bpw or 2.4bpw (an 8-12 GB GPU; images too), inkling2mini-jp: huihui-ai's abliterated one tuned for Japanese by Aikimi (a test version: its UD-Q4_K_XL, a 24-32 GB GPU, or a 12-16 GB GPU + 32 GB RAM, or UD-Q3_K_XL for a 16 GB GPU; images too), inkling2mini-dsflash: the same fine-tuned on DeepSeek V4.1 Flash's reasoning (Jackrong's Q4_K_M, a 24-32 GB GPU, or a 12-16 GB GPU + 32 GB RAM, or Q6_K for a 32 GB GPU; images too), inkling2small: Inkling 2 Small (peasantsmith's IQ2_XXS-mix, a 32 GB GPU + 96-128 GB RAM, the rest from the SSD; NVIDIA only, text only), ling32air: Ling-3.2-air (bartowski's Q4_K_M, a 24-32 GB GPU + 64-96 GB RAM, or IQ3_XS for a 24 GB GPU + 64 GB RAM; BETA, images too), qwen38-27b: Qwen3.8-27B (unsloth's UD-Q4_K_XL, an 8 GB+ GPU, the FFN partly in RAM under 20 GB), orcacyber-nano: OrcaCyber-Nano-1.0 (orcarouter's Qwen3.8-27B for security work: its Mix-13G, an 8 GB+ GPU as qwen38-27b; images too), orcasaq2-cyber-unc: OrcaSAQ-2-Cyber-27B-Uncensored (orcarouter's Qwen3.8-27B, refusals removed by its maker: its 15.7 GB file, an 8 GB+ GPU as qwen38-27b; text only), qwen38-27b-cyber: Qwen3.8-27B-Uncensored-Cyber (philbert440's Qwen3.8-27B, refusals removed by its maker: its Q4_K_M, an 8 GB+ GPU as qwen38-27b, or Q8_0; text only), bonsai27b: Ternary Bonsai 2.5 27B (prism-ml's PTQ1_0, an 8 GB+ GPU, text only, BETA), loyal6gb: Loyal 6GB (LoyalAI's ternary Qwen3.8-27B, an 8 GB+ GPU, text only, BETA), loyal6gb-chips: the same with refusals reduced (Kujirachan's CHiPS-Abliterated preview: its same-size file, or Q8_0-edits; BETA), qwen35-9b-qsa: Qwen3.5-9B QSA (zephel01's Q4_K_M, an 11 GB+ GPU, text only), ornith-9b-qsa: Ornith-1.5-9B QSA (the same, text only), mimo-9b: MiMo-V2.6-Distill-Qwen-9B (bartowski's Q4_K_M, an 11 GB+ GPU, text only), mimo-9b-qsa: the same with a QSA indexer (zephel01's), cyber-ornith-9b: Cyber-Ornith-1.5-9B-OBLITERATED (mradermacher's i1-Q4_K_M, an 11 GB+ GPU, text only), sensenova-loop-9b: SenseNova-Loop-9B (guideboardlabs' Q4_K_M, a 10 GB+ GPU, text only), qwen35: Qwen3.5-122B-A10B (zephel01's IQ3_XXS for a 16 GB GPU + 64 GB RAM), memt-flash: MemT-1.0-Flash (native memory, BETA, NVIDIA only: zephel01's overlay over the v4 32G96G L97 shards, which it sets up too, a 32 GB GPU + 96 GB RAM), memt-nano: MemT-1.0-Nano (native memory, BETA, NVIDIA only: zephel01's Q4_K_M, an 8-32 GB GPU), hy4: Hy4-flash (BETA, NVIDIA only, text only: zephel01's 32G96G, a 32 GB GPU + 96 GB RAM), xing41: Xing4.1-Preview (BETA, NVIDIA only, text only: zephel01's 32G96G, a 32 GB GPU + 96 GB RAM), raon: Raon-1 mini (BETA, NVIDIA only, text only: KRAFTON's Q4_K_M, an 8-32 GB GPU), hymt3: Hy-MT3-30B-A3B (Tencent's translation model, BETA, NVIDIA only, text only: its Q4_K_M or Q8_0, an 8-32 GB GPU), giga4: GigaChat4-37B-A4B (BETA, NVIDIA only, text only, noncommercial use by individuals: ai-sage's Q4_K_M, an 8-32 GB GPU), ernie55: ERNIE-5.5-Flash-Preview (BETA, NVIDIA only, text only: Xylolabs' IQ2_XXS, a 24-32 GB GPU + 64 GB RAM; the prompt read a token at a time), gemma4: Gemma 4 26B-A4B (BETA, NVIDIA only, text only: unsloth's UD-Q4_K_XL, a 12-24 GB GPU + 32 GB RAM); "
                     "qwen38: Qwen3.8-Flash-Next, glm: GLM-5.3-Flash (zephel01's GGUFs, --quant picks the PC size)")
     ap.add_argument("--quant", help="v4: a folder of " + REPO + " (default UD-Q2_K_XL, the tested one), or zephel01's 16G64G / 32G64G / 32G96G; v41: 132G "
-                    "(default, speed) or 139G (quality); ornith: IQ3_XXS-B, 24G64G, 32G128G (Ornith-1.5-397B) or 16G64G (Ornith-1.5-397B on a 16 GB GPU); ornith35: Q4_K_M (default), Q5_K_M, Q6_K or Q8_0; cyber-tiel-35b: UD-Q4_K_XL (default) or UD-IQ3_XXS; qwen4-35b: UD-Q4_K_XL (default) or UD-IQ2_XXS; qwen4-35b-ggml: Q4_K_M (default) or Q8_0; laguna: UD-IQ4_XS; inkling2mini: UD-Q4_K_XL (default) or UD-IQ3_XXS; inkling2mini-abl: Mix-16G (default) or Mix-12G; inkling2mini-3d: Q4_K_M (default) or Q8_0; inkling2mini-gsq: IQ3_S; inkling2mini-unc: AD-Q4_K; inkling2mini-cyber: IQ4_NL (default), AP-Q3_K_XL, Q6_K or Q8_0; inkling2mini-unbound: Q5_K_M; inkling2mini-huihui: IQ4_NL; inkling2mini-huihui-gsq: IQ3_S; inkling2mini-ora: 2.6bpw (default) or 2.4bpw; inkling2mini-jp: UD-Q4_K_XL (default) or UD-Q3_K_XL; inkling2mini-dsflash: Q4_K_M (default) or Q6_K; inkling2small: IQ2_XXS-mix; ling32air: Q4_K_M (default) or IQ3_XS; qwen38-27b: any file of unsloth/Qwen3.8-27B-GGUF (UD-IQ1_S .. UD-Q8_K_XL, Q4_0, Q4_1, Q8_0, BF16; default UD-Q4_K_XL); orcacyber-nano: Mix-13G (default) or Mix-15.7G; orcasaq2-cyber-unc: SAQ2; qwen38-27b-cyber: Q4_K_M (default) or Q8_0; cyber-ornith-9b: i1-Q4_K_M (default) or i1-Q6_K; bonsai27b: PTQ1_0 (default, with the MTP block) or Q2_0; qwen35-9b-qsa / ornith-9b-qsa / mimo-9b / mimo-9b-qsa: Q4_K_M (default) or Q8_0; sensenova-loop-9b: Q4_K_M (default), Q3_K_M, Q4_0 or Q8_0; qwen38: 12G32G, 16G64G or 24G64G; glm: 32G96G or 32G128G; memt-flash: 32G96G; memt-nano: Q4_K_M; hy4: 32G96G; xing41: 32G96G; raon: Q4_K_M; hymt3: Q4_K_M (default) or Q8_0; giga4: Q4_K_M; ernie55: IQ2_XXS; gemma4: UD-Q4_K_XL (default), Q8_0 or any UD file of unsloth/gemma-4-26B-A4B-it-GGUF (UD-IQ2_XXS .. UD-Q8_K_XL).  Without it, the PC-size file that suits this PC's VRAM + RAM is "
+                    "(default, speed) or 139G (quality); ornith: IQ3_XXS-B, 24G64G, 32G128G (Ornith-1.5-397B) or 16G64G (Ornith-1.5-397B on a 16 GB GPU); ornith35: Q4_K_M (default), Q5_K_M, Q6_K or Q8_0; cyber-tiel-35b: UD-Q4_K_XL (default) or UD-IQ3_XXS; qwen4-35b: UD-Q4_K_XL (default) or UD-IQ2_XXS; qwen4-35b-ggml: Q4_K_M (default) or Q8_0; dark-frost-35b: UD-IQ4_XS; langcohesive-35b: Q4_K_M-Pro; qwen4-35b-gsq: IQ3_XXS (default), IQ2_S or IQ3_S; laguna: UD-IQ4_XS; inkling2mini: UD-Q4_K_XL (default) or UD-IQ3_XXS; inkling2mini-abl: Mix-16G (default) or Mix-12G; inkling2mini-3d: Q4_K_M (default) or Q8_0; inkling2mini-gsq: IQ3_S; inkling2mini-unc: AD-Q4_K; inkling2mini-cyber: IQ4_NL (default), AP-Q3_K_XL, Q6_K or Q8_0; inkling2mini-unbound: Q5_K_M (default) or Q4_K_M; inkling2mini-huihui: IQ4_NL; inkling2mini-huihui-gsq: IQ3_S; inkling2mini-ora: 2.6bpw (default) or 2.4bpw; inkling2mini-jp: UD-Q4_K_XL (default) or UD-Q3_K_XL; inkling2mini-dsflash: Q4_K_M (default) or Q6_K; inkling2small: IQ2_XXS-mix; ling32air: Q4_K_M (default) or IQ3_XS; qwen38-27b: any file of unsloth/Qwen3.8-27B-GGUF (UD-IQ1_S .. UD-Q8_K_XL, Q4_0, Q4_1, Q8_0, BF16; default UD-Q4_K_XL); orcacyber-nano: Mix-13G (default) or Mix-15.7G; orcasaq2-cyber-unc: SAQ2; qwen38-27b-cyber: Q4_K_M (default) or Q8_0; cyber-ornith-9b: i1-Q4_K_M (default) or i1-Q6_K; bonsai27b: PTQ1_0 (default, with the MTP block) or Q2_0; loyal6gb: TQ1_0; loyal6gb-chips: TQ1_0 (default, every weight ternary) or Q8_0-edits; qwen35-9b-qsa / ornith-9b-qsa / mimo-9b / mimo-9b-qsa: Q4_K_M (default) or Q8_0; sensenova-loop-9b: Q4_K_M (default), Q3_K_M, Q4_0 or Q8_0; qwen38: 12G32G, 16G64G or 24G64G; glm: 32G96G or 32G128G; memt-flash: 32G96G; memt-nano: Q4_K_M; hy4: 32G96G; xing41: 32G96G; raon: Q4_K_M; hymt3: Q4_K_M (default) or Q8_0; giga4: Q4_K_M; ernie55: IQ2_XXS; gemma4: UD-Q4_K_XL (default), Q8_0 or any UD file of unsloth/gemma-4-26B-A4B-it-GGUF (UD-IQ2_XXS .. UD-Q8_K_XL).  Without it, the PC-size file that suits this PC's VRAM + RAM is "
                     "proposed (and taken with --yes; a file set up before is kept); v4 keeps UD-Q2_K_XL and names the one that suits")
     ap.add_argument("--name", help="the model's name in abyss-<name>.json / run-abyss-<name>.sh (default dsv4-<quant>, "
                                    "dsv41-<quant>)")
@@ -2176,23 +2865,29 @@ def main() -> int:
     ap.add_argument("--download-model", action="store_true", help="download the model without asking")
     ap.add_argument("--yes", action="store_true", help="the defaults for every question (the download still needs --download-model)")
     ap.add_argument("--rewrite-config", action="store_true", help="write abyss-<name>.json again")
-    ap.add_argument("--dspark", action="store_true", help="(V4) download DeepSeek's DSpark drafter (6.9 GB) and turn it on in "
+    ap.add_argument("--dspark", action="store_true", help="(V4; V4.1 1214: Lucebox's 1214 drafter, 4.9 GB, BETA) download DeepSeek's DSpark drafter (6.9 GB) and turn it on in "
                     "the config: drafts checked a step at a time, ~+28%% on swe-bench tasks on an AI PRO R9700 (~6.5 GB "
                     "of VRAM; one GPU, DeepSeek V4 Flash 0731). Asked when the config is new")
     ap.add_argument("--no-dspark", action="store_true", help="turn the DSpark drafter off in the config (the file stays; "
                     "inkling2mini and its derivatives: its drafter, on when the file is on disk - STRATA_INK_DSPARK=0)")
+    ap.add_argument("--uncensor", action="store_true", help="(DeepSeek V4.1 1017 / 1214) add the run-time refusal-direction "
+                    "edit Abyss ships for that model (data/abl/, 82 KB) to the config: requests then run with it, a request "
+                    "with \"uncensor\": false without it (docs/UNCENSOR.md)")
+    ap.add_argument("--no-uncensor", action="store_true", help="take the refusal-direction edit out of the config again")
     ap.add_argument("--dflash", action="store_true", help="(qwen38) download the DFlash 2 drafter (0.65 GB) and turn it on "
                     "in the config instead of the MTP layer: faster code and lists, slower prose (docs/MANUAL.md, "
                     "Qwen3.8-Flash-Next); one GPU.  (qwen38-27b) set up its DFlash 2 drafter (1.14 GB) also where it does "
                     "not fit in VRAM beside the model (it is set up by default where it fits); orcacyber-nano: the same with its own "
-                    "drafter (2.06 GB); qwen4-35b: RadixArk's DFlash 2 drafter (0.79 GB, converted to a 0.42 GB GGUF), the same")
+                    "drafter (2.06 GB); qwen4-35b (and dark-frost-35b, langcohesive-35b): RadixArk's DFlash 2 drafter (0.79 GB, converted to a 0.42 GB GGUF), the same")
     ap.add_argument("--no-dflash", action="store_true", help="turn the DFlash 2 drafter off in the config (the file stays); "
                     "qwen38-27b / orcacyber-nano / qwen4-35b: do not set it up")
-    ap.add_argument("--mtp", action="store_true", help="(qwen4-35b) the model file's own MTP block as the drafter "
-                    "instead of DFlash 2 (STRATA_Q4X_MTP=1, nothing downloaded; the default for UD-IQ2_XXS): faster "
+    ap.add_argument("--mtp", action="store_true", help="(qwen4-35b, dark-frost-35b, langcohesive-35b) the model file's own MTP block as the drafter "
+                    "instead of DFlash 2 (STRATA_Q4X_MTP=1, nothing downloaded; the default for UD-IQ2_XXS and dark-frost-35b): faster "
                     "Japanese and long-prompt answers, slower code than DFlash 2 at UD-Q4_K_XL (docs/MANUAL.md, Qwen4-35B-A3B)")
     ap.add_argument("--no-mtp", action="store_true", help="(qwen4-35b) take the MTP drafter out of the config (UD-IQ2_XXS: "
                     "DFlash 2 where it fits instead)")
+    ap.add_argument("--no-repair", action="store_true", help="(qwen4-35b-unc) the GGUF as it is, without AtomicChat's "
+                    "Repair LoRA merged into its output layer (the default merges it: the maker's v6 + Repair recipe)")
     ap.add_argument("--tools-only", action="store_true", help="only create / update the Abyss-tools folder")
     a = ap.parse_args()
     if a.dspark and a.no_dspark:
@@ -2206,15 +2901,17 @@ def main() -> int:
     model = MODELS[a.model]
     if a.quant and model["quants"] and a.quant not in model["quants"]:
         ap.error(f"--model {a.model} has the quants {', '.join(model['quants'])}")
-    if a.dspark and a.model != "v4":
-        ap.error("--dspark: the DSpark drafter is set up for DeepSeek V4 only (V4.1: docs/deepseek41/README.md)")
-    if (a.dflash or a.no_dflash) and a.model not in ("qwen38", "qwen38-27b", "orcacyber-nano", "qwen4-35b", "qwen4-35b-ggml"):
+    if a.dspark and a.model not in ("v4", *DSPARK_1214_KEYS):
+        ap.error("--dspark: the DSpark drafter is set up for DeepSeek V4 and V4.1 1214 only (V4.1 1017: docs/deepseek41/README.md)")
+    if (a.dflash or a.no_dflash) and a.model not in ("qwen38", "qwen38-27b", "orcacyber-nano") + QWEN4_KEYS:
         ap.error("--dflash: the DFlash 2 drafters are Qwen3.8-Flash-Next's, Qwen3.8-27B's, OrcaCyber-Nano's and "
-                 "Qwen4-35B-A3B's (--model qwen38 / qwen38-27b / orcacyber-nano / qwen4-35b / qwen4-35b-ggml)")
+                 "Qwen4-35B-A3B's (--model qwen38 / qwen38-27b / orcacyber-nano / qwen4-35b and its derivatives)")
     if a.mtp and a.no_mtp:
         ap.error("--mtp and --no-mtp together")
-    if (a.mtp or a.no_mtp) and a.model not in ("qwen4-35b", "qwen4-35b-ggml"):
-        ap.error("--mtp: Qwen4-35B-A3B's MTP block (--model qwen4-35b)")
+    if a.no_repair and not model.get("repair_lora"):
+        ap.error("--no-repair: the Repair LoRA is qwen4-35b-unc's (AtomicChat's)")
+    if (a.mtp or a.no_mtp) and a.model not in QWEN4_KEYS:
+        ap.error("--mtp: Qwen4-35B-A3B's MTP block (--model qwen4-35b / dark-frost-35b / langcohesive-35b)")
     if a.mtp and a.dflash:
         ap.error("--mtp and --dflash together: the engine runs one drafter")
     data = Path(a.data_dir).expanduser().resolve()
@@ -2269,7 +2966,8 @@ def main() -> int:
     if quant in (model.get("quant_repo") or {}):
         model = {**model, **model["quant_repo"][quant]}   # (another repo's file at its pinned commit)
     repo = model["repo"]
-    name = a.name or model["prefix"] + "-" + quant.lower().removeprefix("ud-")
+    name = a.name or model["prefix"] + "-" + quant.lower().removeprefix("ud-") + \
+        ("-norepair" if model.get("repair_lora") and a.no_repair else "")
     mdir = data / "models" / repo / quant
     if own and a.model != "ornith" or quant in ("24G64G", "32G128G", "16G64G"):
         S.ok(f"RAM {S.ram_gb():.0f} GB (the {quant} file is made for a {model['vram']} GB GPU + {model['ram']} GB RAM: with "
@@ -2300,8 +2998,8 @@ def main() -> int:
     elif a.model in ("ornith35", "cyber-tiel-35b"):
         S.ok(f"RAM {S.ram_gb():.0f} GB (the {quant} file is ~{model['gb_by_quant'].get(quant, model['gb']) if model.get('gb_by_quant') else model['gb']} GB: VRAM + RAM hold it all on an 8-16 GB GPU + "
              "32 GB RAM PC)")
-    elif a.model in ("qwen4-35b", "qwen4-35b-ggml"):
-        S.ok(f"RAM {S.ram_gb():.0f} GB (the {quant} file is ~{model['gb_by_quant'].get(quant, model['gb'])} GB: VRAM + RAM "
+    elif a.model in QWEN4_KEYS:
+        S.ok(f"RAM {S.ram_gb():.0f} GB (the {quant} file is ~{model.get('gb_by_quant', {}).get(quant, model['gb'])} GB: VRAM + RAM "
              "hold the model; the n-gram table's rows are read from the SSD, not VRAM - keep it on an NVMe)")
     elif a.model == "memt-flash":
         S.ok(f"RAM {S.ram_gb():.0f} GB (made for a 32 GB GPU + 96 GB RAM, as its base L97: with VRAM, ~100 GB holds every "
@@ -2400,12 +3098,15 @@ def main() -> int:
 
     S.step(4, f"the model: {repo} {quant}")
     # (a pinned entry - Inkling 2 Small: its files at the commit it was measured with, no file list asked for)
-    files = list(model["files"]) if model.get("files") else list(model["files_by_quant"][quant]) \
-        if quant in (model.get("files_by_quant") or {}) else \
+    # (ja-clean: the base's files with ja-clean's tensors written over them - ja_overlay_step lists them)
+    files = [] if model.get("ja_overlay") else list(model["files"]) if model.get("files") else \
+        list(model["files_by_quant"][quant]) if quant in (model.get("files_by_quant") or {}) else \
         quant_files(quant, repo, (model.get("quant_folders") or {}).get(quant, model.get("folder")),
                     model.get("prefix_file", "") if quant not in (model.get("quant_folders") or {})
                     else model["prefix_file"].rstrip(".") + "-")
-    groups = [(repo, mdir, files)]
+    groups = [(repo, mdir, files)] if not model.get("ja_overlay") else []
+    if model.get("ja_overlay"):
+        files = ja_overlay_step(a, data, model, quant, mdir)
     if model.get("base"):
         # (an overlay - MemT-1.0-Flash: its base's shards first, in the base's own setup folder, so a base set up before
         # is only checked; then the overlay's shard 1, and the base's shards linked beside it as shards 2..N)
@@ -2415,25 +3116,34 @@ def main() -> int:
         bfiles = quant_files(bq, bm["repo"], bm["folder"], bm["prefix_file"])
         S.say(f"  {model['title']} is one file over {bm['title']} {bq} ({bm['folder']}): both are needed")
         groups.insert(0, (bm["repo"], bdir, bfiles))
-    fetch_files(a, data, groups)
+    if groups:
+        fetch_files(a, data, groups)
     if model.get("base"):
         overlay_links(mdir, Path(files[0][0]).name, bdir, bfiles)
+    if model.get("repair_lora") and not a.no_repair:
+        mdir, files = repair_step(a, data, model, mdir, files)
     mtp = None
     if (model.get("quant_gb") or {}).get(quant, (0, True))[1] is False:
         mtp = side_file(a, repo, DENSE27_MTP, mdir, "the NextN draft block (this file has none)")
     elif model.get("mtp_file"):   # (a repo that keeps its NextN block in a separate file at the top level, pinned)
         mtp = side_file(a, repo, model["mtp_file"][0], mdir, "the NextN draft block (a separate file in the repo)",
                         model["mtp_file"])
+    elif model.get("mtp_borrow"):   # (a file with no NextN block: its base model's, from another repo - Loyal 6GB)
+        brepo, bpath, bsize, bsha = model["mtp_borrow"]
+        mtp = side_file(a, brepo, bpath, mdir, f"the NextN draft block ({brepo}'s: {model['title']} has none)",
+                        (bpath, bsize, bsha))
     if a.model in ("mimo-9b", "mimo-9b-qsa"):
         mtp = borrowed_mtp(a, MIMO9_MTP_REPO, MIMO9_MTP, mdir, model["title"])
 
     S.step(5, "the pack")
     pack = mdir / ("pack-dsv4" if a.model == "v4" else "pack")
     pack_args = model.get("pack_args", ["--compat-bf16"])
+    if model.get("tq1_repack"):   # (the TQ1_0 tensors as PTQ1_0, the engine's kernels' form: the file the pack names)
+        first_rp = tq1_repack_step(mdir / Path(files[0][0]).name)
     if (pack / "native_experts.txt").exists() and (pack / "tokenizer" / "chat_template.jinja").exists():
         S.ok(f"pack: {pack} (already made)")
     else:
-        first = mdir / Path(files[0][0]).name
+        first = first_rp if model.get("tq1_repack") else mdir / Path(files[0][0]).name
         S.run([sys.executable, ROOT / "tools" / "iq_pack.py", "--gguf", first, "--out", pack, *pack_args], quiet=True)
         S.ok(f"pack: {pack}")
     if a.model == "ling32air":
@@ -2451,7 +3161,7 @@ def main() -> int:
     extra = dict(hip_extra or {})
     if model["env"]:
         extra["env"] = {**model["env"], **extra.get("env", {})}
-    if a.model in ("qwen38", "glm", "ornith35", "cyber-tiel-35b", "qwen4-35b", "qwen4-35b-ggml", "laguna", "ling32air",
+    if a.model in ("qwen38", "glm", "ornith35", "cyber-tiel-35b", *QWEN4_KEYS, "laguna", "ling32air",
                    "gemma4") and S.ram_gb() < 160:
         # the RAM tier the model cards were measured with: 64 GB PC -> 46, 32 GB -> 20, 96 GB -> 60 (the rest for the OS,
         # the page cache - Qwen3.8's PLE table is read from the SSD through it - and the server)
@@ -2463,7 +3173,7 @@ def main() -> int:
         extra.setdefault("env", {})["STRATA_GLM_RAM_GB"] = str(max(16, round(S.ram_gb()) - 20))
     if a.model == "ernie55":
         extra.setdefault("env", {})["STRATA_GLM_RAM_GB"] = str(ernie_ram_tier(S.ram_gb()))
-    if a.model in ("v41", "hy4", "xing41", "inkling2small") and S.ram_gb() < 160:
+    if a.model in (*V41_KEYS, "hy4", "xing41", "inkling2small") and S.ram_gb() < 160:
         # V4.1's (and Hy4's) Engram rows and SSD experts keep the page cache full, and without a cap systemd-oomd stops
         # the server or the session that started it: see v41_ram_tier (60 GB on 94 GB, the cards' value; 89 on 123)
         drafter = (extra.get("env") or {}).get("STRATA_DS4_DSPARK")
@@ -2482,6 +3192,9 @@ def main() -> int:
     cfg, _ = write_config(name, pack, ctx, a.port, a.rewrite_config,
                           gpus if (len(gpus) > 1 or a.gpu is not None) and backend == "cuda" else None, extra or None, model)
 
+    if a.uncensor or a.no_uncensor:
+        uncensor_step(a, cfg)
+
     # the engine's per-GPU kernel choices measured on these GPUs (./abyss.sh --gpu-tune; under a minute a GPU, no
     # model): a faster one goes into the config's env.  Never stops the setup
     S.say()
@@ -2498,10 +3211,12 @@ def main() -> int:
         S.ok("DSpark drafter: off - zephel01's V4 GGUFs run faster without it on a discrete GPU (--dspark turns it on)")
     elif a.model == "v4":
         dspark_step(a, data, cfg, fresh, had, gpus, backend)
+    elif a.model in DSPARK_1214_KEYS:
+        dspark_step(a, data, cfg, fresh, had, gpus, backend, DSPARK_1214)
     elif a.model in INK2M_KEYS:
         ink_dspark_step(a, mdir, cfg, gpus, backend)
     else:
-        S.ok("DSpark drafter: set up for DeepSeek V4 only" + (" (V4.1: by hand, docs/deepseek41/README.md)" if a.model == "v41"
+        S.ok("DSpark drafter: set up for DeepSeek V4 only" + (" (V4.1: by hand, docs/deepseek41/README.md)" if a.model in V41_KEYS
              else " (Ornith drafts with its own NextN block from the shards)" if a.model in ("ornith", "ornith35")
              else " (Qwen3.8 drafts with its own MTP block from the shards)" if a.model == "qwen38"
              else (" (Qwen3.8-27B drafts with unsloth's separate NextN block, MTP/)" if mtp else
@@ -2513,6 +3228,7 @@ def main() -> int:
              else " (Cyber-Ornith-1.5-9B: no draft block - n-gram drafts)" if a.model == "cyber-ornith-9b"
              else (" (Ternary Bonsai drafts with the MTP block in its PTQ1_0 file)" if quant == "PTQ1_0" else
                    " (Ternary Bonsai Q2_0: no draft block in the file)") if a.model == "bonsai27b"
+             else " (Loyal 6GB drafts with Qwen3.8-27B's NextN block, MTP/: the file has none)" if a.model in ("loyal6gb", "loyal6gb-chips")
              else " (Qwen3.5-9B QSA drafts with its own NextN block from the file)" if a.model == "qwen35-9b-qsa"
              else " (Ornith-1.5-9B QSA drafts with its own NextN block from the file)" if a.model == "ornith-9b-qsa"
              else (" (MiMo-V2.6-Distill-Qwen-9B drafts with Qwen3.5-9B's NextN block, MTP/)" if mtp else
@@ -2531,9 +3247,10 @@ def main() -> int:
              else ""))
     if a.model == "qwen38":
         dflash_step(a, data, cfg, gpus)
-    if a.model in ("qwen4-35b", "qwen4-35b-ggml"):
+    if a.model in QWEN4_KEYS:
         if not mtp_q4_step(a, cfg, a.model, quant, backend, gpus):
             dflash_q4_step(a, data, cfg, gpus, backend, quant)
+        vision_ink_step(a, data, mdir / Path(files[0][0]).name, cfg, gpus, backend, QWEN4_MMPROJ, "qwen3vl_merger")
     if a.model == "qwen38-27b" or a.model in ORCA27:
         need = dense_need(a.model, ctx, quant)
         resident = bool(gpus) and need is not None and (gpus[0].get("vram_gb") or 0.0) - need >= 1.5
