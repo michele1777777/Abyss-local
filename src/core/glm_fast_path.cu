@@ -17,14 +17,17 @@
 // Victims come only from the requesting layer's own slot partition, so no kernel can be reading a
 // slot while it is overwritten: the device is parked in that layer's wait kernel, the layer's
 // resident experts are excluded, and every other layer's slots are untouched.
+#include "glm_expert_helper_price.hpp"
 #include "glm_fast_state.hpp"
 #include "shard_io.hpp"
 #include "glm_pool_pin.hpp"
 #include "strata/core/knobs.hpp"
 #include "strata/platform/memory.hpp"
 #include "strata/core/glm_model.hpp"
+#include "strata/core/device.hpp"
 #include "strata/kernels/glm_fast.hpp"
 #include "strata/kernels/inkling_fast.hpp"
+#include "strata/kernels/muse_fast.hpp"
 #include "strata/kernels/token_ban.hpp"
 #include "strata/kernels/qwen35_fast.hpp"
 #include "strata/kernels/iq_kernels.hpp"
@@ -662,6 +665,7 @@ inline size_t env_gib(const char* name) {
 // [off, off + len) of a shard into dst: O_DIRECT through an aligned per-thread bounce buffer when the shard has a
 // direct fd (no page cache), a buffered pread otherwise, the mapping as the last resort
 void read_slice(const Glm5Model::Shard& sh, uint64_t off, size_t len, uint8_t* dst) {
+    if (len == 0) return;   // (a role with no bytes: nemochonk's up part)
 #ifndef _WIN32
     namespace sio = strata::core::shard_io;
     if (sh.fd_direct >= 0 && sio::read_direct(sh.fd_direct, sh.fd_mirror, off, len, dst)) return;
@@ -739,27 +743,10 @@ static int k_slots(const Glm5Geometry& g) { return std::max(8, g.n_exp_used); }
 // the CPU lane's split table covers f = 0..plan_f(g) RAM-tier experts a route (4 bits each in 64: at most 15)
 static int plan_f(const Glm5Geometry& g) { return std::min(15, k_slots(g)); }
 
-// a route's time with k of its f RAM-tier experts on the host: the slower of the PCIe lane and the CPU lane
-static double split_t(int f, int k, double c_ms, double over_ms, double p_ms) {
-    return k == 0 ? p_ms * f : std::max(p_ms * (f - k), over_ms + c_ms * k);
-}
-
-// the split's k for f: the least time; ties keep the PCIe lane - unless tie_cpu (fast_cpu_lane_setup's NEAR-TIES),
-// then the largest k within 5% of the best
-static int split_k(int f, double c_ms, double over_ms, double p_ms, bool tie_cpu) {
-    int k = 0;
-    double best = p_ms * f;
-    for (int kk = 1; kk <= f; ++kk) {
-        const double t = split_t(f, kk, c_ms, over_ms, p_ms);
-        if (t < best - 1e-9) {
-            best = t;
-            k = kk;
-        }
-    }
-    for (int kk = f; kk > k && tie_cpu; --kk)
-        if (split_t(f, kk, c_ms, over_ms, p_ms) <= best * 1.05) return kk;
-    return k;
-}
+// the CPU lane's split (a route's time with k of its f RAM-tier experts on the host; the split's k for f):
+// glm_expert_helper_price.hpp, which prices the expert helper by them too
+using strata::core::split_t;
+using strata::core::split_k;
 
 static float* fa_take(uint8_t*& at, size_t floats) {
     float* p = (float*) at;
@@ -989,7 +976,7 @@ bool Glm5Model::fast_setup(std::string& err) {
             return q(n);
         };
         Ly.recr = is_mtp ? false : g.is_recr(il);
-        Ly.moe = il >= g.dense_lead;
+        Ly.moe = g.is_moe(il);   // (nemochonk: by layer - none, dense or MoE)
         Ly.mtp = is_mtp;
         if (g.is_hy4()) {
             // (hy4_fast_path.cu's hy4_setup binds the mixer, the hyper-connections and the latent MoE's projections)
@@ -1060,9 +1047,9 @@ bool Glm5Model::fast_setup(std::string& err) {
             } else {
                 Ly.router = b16("ffn_gate_inp.weight");
             }
-            if (!(g.dsv4() && il < g.hash_layers) && (!g.qwen35() || g.laguna || g.ink || g.ling || g.raon || g.giga || g.ds32))
+            if (!(g.dsv4() && il < g.hash_layers) && (!g.qwen35() || g.laguna || g.ink || g.ling || g.raon || g.giga || g.ds32 || g.nc))
                 Ly.router_bias = f32(g.hyv3 ? "exp_probs_b" : "exp_probs_b.bias");   // (hy_v3's GGUFs: no .bias)   // (hash layers, qwen35moe: none)
-            if (!g.ink && !g.gem4) {   // (inkling, gemma4: no shared expert)
+            if (!g.ink && !g.gem4 && !g.nc) {   // (inkling, gemma4: no shared expert; nemochonk: nc_bind's)
             Ly.sh_gate = q("ffn_gate_shexp.weight");
             Ly.sh_up = q("ffn_up_shexp.weight");
             Ly.sh_down = q("ffn_down_shexp.weight");
@@ -1091,14 +1078,14 @@ bool Glm5Model::fast_setup(std::string& err) {
                 Ly.up_type = nl.fmt.up_type;
                 Ly.d_type = nl.fmt.d_type;
                 Ly.gu_bytes = (size_t) nl.fmt.gu_row * (size_t) g.n_ff_exp;
-                Ly.up_bytes = (size_t) nl.fmt.up_row * (size_t) g.n_ff_exp;
+                Ly.up_bytes = (size_t) nl.fmt.up_row * (size_t) g.n_ff_exp;   // (nemochonk: 0 - no up role)
                 Ly.dn_bytes = (size_t) nl.fmt.d_row * (size_t) g.exp_dim();
                 Ly.down_off = Ly.gu_bytes + Ly.up_bytes;
                 Ly.blob = Ly.gu_bytes + Ly.up_bytes + Ly.dn_bytes;
                 if (!gf::moe_supported(Ly.gu_type) || !gf::moe_supported(Ly.up_type) || !gf::moe_supported(Ly.d_type) ||
                     !gf::moe_gate_up_pair_supported(Ly.gu_type, Ly.up_type) ||
                     gf::row_bytes(Ly.gu_type, g.exp_dim()) != nl.fmt.gu_row ||
-                    gf::row_bytes(Ly.up_type, g.exp_dim()) != nl.fmt.up_row ||
+                    (!g.nc && gf::row_bytes(Ly.up_type, g.exp_dim()) != nl.fmt.up_row) ||
                     gf::row_bytes(Ly.d_type, g.n_ff_exp) != nl.fmt.d_row)
                     missing += P + "expert types " + std::to_string(Ly.gu_type) + "/" + std::to_string(Ly.up_type) + "/" +
                                std::to_string(Ly.d_type) + " ";
@@ -1157,7 +1144,7 @@ bool Glm5Model::fast_setup(std::string& err) {
                     }
                 }
             }
-        } else {
+        } else if (!g.nc) {   // (nemochonk: nc_bind's dense ReLU^2 layers, and layers with no FFN)
             Ly.ffn_gate = q("ffn_gate.weight");
             Ly.ffn_up = q("ffn_up.weight");
             Ly.ffn_down = q("ffn_down.weight");
@@ -2138,6 +2125,13 @@ bool Glm5Model::fast_setup(std::string& err) {
         //      share of this half's expert bytes NOT already held by the VRAM pool
         F->layer_rc.assign((size_t) NL, -1);
         F->ram_of.assign((size_t) NL * g.n_expert, -1);
+        // the shadows (glm_fast_state.hpp): nemochonk's default (its RAM tier at 60 GB has ~1,900 slots more than
+        // the experts VRAM does not hold); STRATA_GLM_LEND_SHADOW=0 off, =1 on for any model (not measured elsewhere)
+        {
+            const char* v = getenv("STRATA_GLM_LEND_SHADOW");
+            F->shadow_on = v != nullptr && v[0] != '\0' ? std::atoi(v) != 0 : g.nc && !g.nh;
+            if (F->shadow_on) F->shadow_of.assign((size_t) NL * g.n_expert, -1);
+        }
         F->left.assign((size_t) NL * g.n_expert, 0);
         std::vector<size_t> cls_stride;
         std::vector<double> cls_weight;
@@ -2527,6 +2521,9 @@ bool Glm5Model::fast_setup(std::string& err) {
         F->disk_adapt = F->disk_lane && da != nullptr && std::atoi(da) != 0;
         const char* sf = getenv("STRATA_GLM_STREAM_FETCH");
         F->stream_fetch = sf == nullptr || std::atoi(sf) != 0;
+        // (nemochonk: its blob has no up part, and the streamed fetch's chunk layout reads "up bytes 0" as gate's -
+        // whole-blob fetches until the kernels take the two-part blob)
+        if (g.nc) F->stream_fetch = false;
         // at most 10: a streamed expert's ready word has a bit per part and chunk (3 x 10 = 30 of 32; 16 set bits
         // past 31 - the device copied chunks that had not landed, and the routes read garbage)
         const char* rc = getenv("STRATA_GLM_READ_CHUNKS");
@@ -2613,9 +2610,6 @@ bool Glm5Model::fast_setup(std::string& err) {
         char* cap_end = nullptr;
         const double gib = cap ? std::strtod(cap, &cap_end) : 13.0;
         const char* reason = nullptr;
-#if defined(STRATA_USE_HIP)
-        reason = "this prototype supports CUDA only";
-#endif
         if (end == helper || *end || device < 0 || device > INT_MAX ||
             (cap && (cap_end == cap || *cap_end)) || !std::isfinite(gib) || gib < 0.25 || gib > 128)
             reason = "invalid device or VRAM budget";
@@ -2659,6 +2653,12 @@ void Glm5Model::expert_helper_decode_begin(bool speculative) {
     auto* F = fast_;
     if (!F || !F->expert_helper || F->expert_helper->failed) return;
     auto& H = *F->expert_helper;
+    if (F->ht_declined) {   // (declined by the trial and not freed at the last request's end: freed now, before routes)
+        H.disable();
+        F->expert_helper.reset();
+        F->ht_declined = false;
+        return;
+    }
     H.active = false;
     F->resync_due = false;   // (a resync not run before this decode is dropped)
     // speculative decoding (DSpark / NextN): the verify windows' columns go to the helper too (lane_flush, #24)
@@ -2668,6 +2668,30 @@ void Glm5Model::expert_helper_decode_begin(bool speculative) {
         return;
     }
     std::string err;
+#if defined(STRATA_USE_HIP)
+    // HIP (#77): the helper card runs this binary's expert kernels, so it must be one of the compiled architectures
+    // and wave32 - the load checked only the model's card.  Said here, before anything is allocated, instead of as a
+    // failed launch in the first route
+    if (!H.opened) {
+        std::string why;
+        try {
+            const strata::core::DeviceInfo hi = strata::core::device_info(H.device);
+            std::fprintf(stderr, "expert helper: HIP%d %s (%s), %.2f of %.2f GB free; the model on HIP%d\n", H.device,
+                         hi.name.c_str(), hi.arch.c_str(), (double) hi.free_bytes / 1073741824.0,
+                         (double) hi.total_bytes / 1073741824.0, dev_);
+        } catch (const std::exception& e) {
+            why = e.what();
+        }
+        cudaSetDevice(dev_);   // (device_info leaves the card it asked about current)
+        cudaGetLastError();
+        if (!why.empty()) {
+            H.failed = true;
+            std::fprintf(stderr, "expert helper disabled: %s; using the CPU lane\n", why.c_str());
+            F->expert_helper.reset();   // (nothing was allocated; no route has read its ownership table)
+            return;
+        }
+    }
+#endif
     if (!H.opened && !H.open(dev_, g_.n_embd, g_.n_ff_exp, g_.n_layers, g_.n_expert, err)) {
         H.disable();
         std::fprintf(stderr, "%s; using the CPU lane\n", err.c_str());
@@ -2716,12 +2740,215 @@ void Glm5Model::expert_helper_decode_begin(bool speculative) {
         return;
     }
     H.report("prepared");
+    // THE PRICE (#77): once, after the first placement - the helper's round trip timed on its own experts, against
+    // what the CPU lane's split already gives (glm_expert_helper_price.hpp).  Where the CPU lane is the cheaper side
+    // (it already takes most of a route's RAM-tier experts) the helper is declined and freed, the engine runs as
+    // without it - as --layer-split auto declines a slower split.  STRATA_GLM_EXPERT_HELPER_FORCE=1 keeps it (to
+    // measure); the line is printed either way
+    if (!H.priced) {
+        H.priced = true;
+        int il_t = -1;
+        size_t best = 0;
+        for (int il = 0; il < g_.n_layers; ++il) {
+            size_t n = 0;
+            for (const auto& slot : H.slots[(size_t) il]) n += slot.key >= 0;
+            if (n > best) { best = n; il_t = il; }
+        }
+        // SEVERAL PASSES (#77: one start-up timing of the link moved 0.282 -> 0.315 ms between two boots of one box, and
+        // the price with it): the CPU lane (4 of the layer's RAM-held experts a call, the start-up's way), the link (zero
+        // copy, the decode's way) and the helper's round trip (1 and n experts) timed kPasses times; the medians price
+        // it and the spread is printed
+        constexpr int kPasses = 5;
+        const int nmax = (int) std::min<size_t>(best, (size_t) std::max(2, std::min(g_.n_exp_used, GlmExpertHelper::kPer)));
+        bool timed = il_t >= 0 && nmax >= 2;
+        std::vector<double> v_c, v_p, v_rt0, v_rt1, v_la;
+        if (timed) {
+            const auto& L = F->L[(size_t) il_t];
+            std::vector<const uint8_t*> blobs_t;   // (the layer's RAM-held experts, up to 64: DRAM, not the L3)
+            for (int key : ranked[(size_t) il_t])
+                if (const uint8_t* b = source(key); b != nullptr && blobs_t.size() < 64) blobs_t.push_back(b);
+            const int n_cpu = (int) std::min<size_t>(4, blobs_t.size());
+            std::vector<float> xs((size_t) g_.n_embd), outs((size_t) g_.n_embd);
+            for (int i = 0; i < g_.n_embd; ++i) xs[(size_t) i] = 0.01f * (float) ((i * 37) % 101 - 50);
+            const float w4[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+            const bool cpu_ok = n_cpu > 0 && F->cpu_fmt[(size_t) il_t].n_ff > 0;
+            cudaEvent_t e0 = nullptr, e1 = nullptr;
+            cudaEventCreate(&e0);
+            cudaEventCreate(&e1);
+            int set = 0;
+            std::string terr;
+            for (int pass = 0; pass < kPasses && timed; ++pass) {
+                if (cpu_ok) {   // the CPU lane: 12 calls after 2 warm-ups, the median an expert's share
+                    std::vector<const uint8_t*> cb((size_t) n_cpu);
+                    std::vector<double> runs;
+                    for (int r = 0; r < 14; ++r) {
+                        for (int i = 0; i < n_cpu; ++i) cb[(size_t) i] = blobs_t[(size_t) ((set * n_cpu + i) % blobs_t.size())];
+                        ++set;
+                        const auto t0 = std::chrono::steady_clock::now();
+                        fast_cpu_experts(il_t, n_cpu, cb.data(), w4, xs.data(), outs.data());
+                        if (r >= 2)
+                            runs.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / n_cpu);
+                    }
+                    std::sort(runs.begin(), runs.end());
+                    v_c.push_back(runs[runs.size() / 2]);
+                }
+                if (!blobs_t.empty()) {   // the link: 8 zero copies, the median
+                    std::vector<float> runs;
+                    for (int r = 0; r < 8; ++r) {
+                        cudaEventRecord(e0, F->cs);
+                        gf::zero_copy(blobs_t[(size_t) r % blobs_t.size()], F->scratch, L.blob, F->cs);
+                        cudaEventRecord(e1, F->cs);
+                        float ms = 0.0f;
+                        if (cudaEventSynchronize(e1) == cudaSuccess && cudaEventElapsedTime(&ms, e0, e1) == cudaSuccess && ms > 0.0f)
+                            runs.push_back(ms);
+                    }
+                    if (runs.size() >= 3) {
+                        std::sort(runs.begin(), runs.end());
+                        v_p.push_back(runs[runs.size() / 2]);
+                    }
+                }
+                double rt1 = 0.0, rtn = 0.0, la1 = 0.0, lan = 0.0;
+                timed = H.time_route(il_t, 1, L.gu_type, L.d_type, L.down_off, g_.lim_exp(il_t), 4, rt1, la1, terr) &&
+                        H.time_route(il_t, nmax, L.gu_type, L.d_type, L.down_off, g_.lim_exp(il_t), 4, rtn, lan, terr);
+                if (timed) {
+                    const double per = std::max(0.0, (rtn - rt1) / (double) (nmax - 1));
+                    v_rt1.push_back(per);
+                    v_rt0.push_back(std::max(0.0, rt1 - per));
+                    v_la.push_back(std::min(la1, lan));
+                }
+            }
+            cudaEventDestroy(e0);
+            cudaEventDestroy(e1);
+            cudaGetLastError();
+            if (getenv("STRATA_GLM_CPU_CAL_VERBOSE") != nullptr) {   // (each pass's timings)
+                std::string t;
+                char b[96];
+                for (size_t i = 0; i < std::max({v_c.size(), v_p.size(), v_rt0.size()}); ++i) {
+                    std::snprintf(b, sizeof b, " | CPU %.3f PCIe %.3f helper %.3f + %.3f",
+                                  i < v_c.size() ? v_c[i] : -1.0, i < v_p.size() ? v_p[i] : -1.0,
+                                  i < v_rt0.size() ? v_rt0[i] : -1.0, i < v_rt1.size() ? v_rt1[i] : -1.0);
+                    t += b;
+                }
+                std::fprintf(stderr, "expert helper price passes (ms):%s\n", t.c_str());
+            }
+            if (!timed) {
+                H.disable();
+                std::fprintf(stderr, "%s; using the CPU lane\n", terr.c_str());
+                F->expert_helper.reset();
+                return;
+            }
+        }
+        // the helper's share of the PCIe side: the route counts of the RAM-held experts it holds, of all RAM-held ones
+        double held = 0.0, all = 0.0;
+        for (int il = 0; il < g_.n_layers; ++il)
+            for (int key : ranked[(size_t) il]) {
+                const double u = (double) F->usage[(size_t) key] + 1.0;
+                all += u;
+                if (H.owned[(size_t) key]) held += u;
+            }
+        // a routed expert is a RAM-tier one: the VRAM misses so far, else the share of experts not in VRAM
+        const uint64_t hi = F->hits.load(), mi = F->misses.load();
+        double q = 0.0;
+        if (hi + mi >= 4096) {
+            q = (double) mi / (double) (hi + mi);
+        } else {
+            size_t in_vram = 0;
+            for (int s : F->slot_of) in_vram += s >= 0;
+            q = 1.0 - (double) in_vram / (double) std::max<size_t>(1, F->slot_of.size());
+        }
+        strata::core::HelperCosts C;
+        const auto med = [](std::vector<double> v, double dflt) {
+            if (v.empty()) return dflt;
+            std::sort(v.begin(), v.end());
+            return v[v.size() / 2];
+        };
+        const auto spread = [](const std::vector<double>& v) {   // (max - min) / median, in %
+            if (v.size() < 2) return 0.0;
+            const auto mm = std::minmax_element(v.begin(), v.end());
+            std::vector<double> w = v;
+            std::sort(w.begin(), w.end());
+            return w[w.size() / 2] > 0.0 ? 100.0 * (*mm.second - *mm.first) / w[w.size() / 2] : 0.0;
+        };
+        C.c_ms = med(v_c, F->cpu_c_ms);
+        C.over_ms = F->cpu_over_ms;
+        C.p_ms = med(v_p, F->cpu_pd_ms);
+        C.plan = F->lean_armed ? F->cpu_plan_late : F->cpu_plan_start;   // (the lean: every RAM-tier expert on the CPU)
+        C.k_routed = g_.n_exp_used;
+        C.q_ram = q;
+        C.cover = all > 0.0 ? held / all : 0.0;
+        if (timed) {
+            C.rt1_ms = med(v_rt1, 0.0);
+            C.rt0_ms = med(v_rt0, 0.0);
+            C.launch_ms = med(v_la, 0.0);
+        }
+        const strata::core::HelperPrice pr = strata::core::price_expert_helper(C);
+        const char* fv = getenv("STRATA_GLM_EXPERT_HELPER_FORCE");
+        const bool force = fv != nullptr && std::atoi(fv) != 0;
+        char why[768];
+        std::snprintf(why, sizeof why, "a route's RAM-tier experts %.3f ms with the CPU lane and PCIe, %.3f ms with the "
+                                       "helper (%+.1f%%); an expert %.3f ms on the CPU, %.3f ms over PCIe, the helper's "
+                                       "round trip %.3f ms + %.3f an expert (send %.3f) - medians of %d passes, spread "
+                                       "CPU %.0f%% PCIe %.0f%% helper %.0f%%; it holds %.0f%% of the RAM-tier experts' "
+                                       "routes, %.0f%% of a route's experts in RAM",
+                      pr.lane_ms, pr.helper_ms, 0.0 - 100.0 * pr.saving + 0.0, C.c_ms, C.p_ms, C.rt0_ms, C.rt1_ms,
+                      C.launch_ms, (int) std::max({v_c.size(), v_p.size(), v_rt0.size()}), spread(v_c), spread(v_p),
+                      spread(v_rt0), 100.0 * C.cover, 100.0 * C.q_ram);
+        // declined here only when the helper prices CLEARLY SLOWER (saving below -2%: #77, a margin of -1.4% vs -6.3%
+        // flipped between two boots of one box); anything above goes to the decode trial, which decides
+        if (pr.decline && !force) {
+            std::fprintf(stderr, "expert helper declined: the CPU lane is cheaper (%s; the helper prices clearly slower, "
+                                 "no trial); running without the helper (STRATA_GLM_EXPERT_HELPER_FORCE=1 keeps it)\n", why);
+            H.disable();
+            F->expert_helper.reset();   // (no route has read its ownership table yet; the pool is freed)
+            return;
+        }
+        // THE TRIAL (#77): a helper the price keeps is tried in the decode itself, on and off in alternating windows
+        // (fast_boundary -> expert_helper_trial_step); STRATA_GLM_EXPERT_HELPER_TRIAL=0 skips it, =N sets the steps a
+        // window (default 16); FORCE=1 skips it too
+        // (FORCE=1 skips it unless STRATA_GLM_EXPERT_HELPER_TRIAL is set too: then the trial still decides; =1 is the
+        // default window)
+        const char* tv = getenv("STRATA_GLM_EXPERT_HELPER_TRIAL");
+        const bool tset = tv != nullptr && tv[0] != '\0';
+        const int tw = tset ? std::atoi(tv) : 16;
+        const bool trial = tw > 0 && (!force || tset);
+        if (trial) {
+            F->ht_win = tw == 1 ? 16 : std::max(4, tw);
+            F->ht_i = 0;
+            F->ht_n = 0;
+            F->ht_dt.clear();
+            F->ht_sum[0] = F->ht_sum[1] = 0.0;
+            F->ht_cnt[0] = F->ht_cnt[1] = 0;
+        }
+        std::fprintf(stderr, "expert helper priced: %s -> %s\n", why,
+                     trial ? "to the decode trial (the helper on and off in alternating windows of the first decode "
+                             "steps; kept only when at least 3% faster - STRATA_GLM_EXPERT_HELPER_TRIAL=0 skips it)"
+                     : force ? "kept (STRATA_GLM_EXPERT_HELPER_FORCE=1: no trial)"
+                     : "on (STRATA_GLM_EXPERT_HELPER_TRIAL=0: no trial)");
+    }
+    // a trial running: this request's steps start a fresh timing, and the window in force says on or off
+    F->ht_decoding = true;
+    F->ht_last = {};
+    if (F->ht_i >= 0) H.active = strata::core::helper_trial_on(F->ht_i);
 }
+
 
 void Glm5Model::expert_helper_decode_end() {
     auto* F = fast_;
     if (!F || !F->expert_helper) return;
     auto& H = *F->expert_helper;
+    F->ht_decoding = false;   // (the drain's boundary below is not a decode step)
+    if (F->ht_declined) {   // (the trial declined it: freed once the routes have drained - none reads it after)
+        std::string err;
+        const bool drained = fast_boundary(err);
+        H.report("request_end");
+        H.disable();
+        if (drained) {
+            F->expert_helper.reset();
+            F->ht_declined = false;
+            std::fprintf(stderr, "expert helper: its pool freed (declined by the trial); the CPU lane as without it\n");
+        }
+        return;
+    }
     if (!H.active && !H.failed) return;
     // Drain published routes before changing ownership or freeing a failed helper's buffers.
     std::string err;
@@ -3200,7 +3427,8 @@ bool Glm5Model::fast_cpu_experts(int il, int ne, const uint8_t* const* blob, con
     const auto& Ly = F->L[(size_t) il];
     const auto& nf = F->cpu_fmt[(size_t) il];
     namespace kc = strata::kernels::cpu;
-    const int n_ff = g.n_ff_exp, n_embd = g.n_embd;
+    // (n_embd: the experts' width, in and out - nemochonk's latent, x_exp; every other lane model's n_embd)
+    const int n_ff = g.n_ff_exp, n_embd = g.exp_dim();
     // an EXL3 layer's experts on the CPU threads (bl[0..nx): the blobs, wv their weights): o = their weighted sum
     const auto x3_cpu = [&](int nx, const uint8_t* const* bl, const float* wv, float* o) {
         // EXL3 (mul1), in split-K pieces of 128-256 K weights (X3Rows), one batch of jobs (x3_jobs): per expert,
@@ -3394,7 +3622,7 @@ bool Glm5Model::fast_cpu_experts(int il, int ne, const uint8_t* const* blob, con
             // whole h, unless the pieces below are on); the last piece's makes h ready for the down rows
             if (rows_done != nullptr) {
                 float* hf = F->cpu_ff.data() + (size_t) i * n_ff;
-                uint8_t* hq8 = F->cpu_hq.data() + (size_t) i * kc::kNativeHBytes;
+                uint8_t* hq8 = F->cpu_hq.data() + (size_t) i * F->cpu_hb;
                 for (int p = r0 / hp_rows; p * hp_rows < r1; ++p) {
                     const int p0 = std::max(r0, p * hp_rows), p1 = std::min(r1, (p + 1) * hp_rows);
                     std::atomic<int>& left = rows_done[i * kHPieces + p];
@@ -3435,7 +3663,7 @@ bool Glm5Model::fast_cpu_experts(int il, int ne, const uint8_t* const* blob, con
                 while (h_ready[i].load(std::memory_order_acquire) != 0) glmfast::cpu_relax();
                 if (lprof) lp_hw.fetch_add(lp_now() - ws, std::memory_order_relaxed);
             }
-            const void* h[1] = {F->cpu_hq.data() + (size_t) i * kc::kNativeHBytes};
+            const void* h[1] = {F->cpu_hq.data() + (size_t) i * F->cpu_hb};
             float* o[1] = {dn + (size_t) i * n_embd};
             lane_down_rows(exact, nf, blob[i] + Ly.down_off, h, 1, o, r0, r1);
             if (band_left != nullptr)
@@ -3488,12 +3716,12 @@ bool Glm5Model::fast_cpu_experts(int il, int ne, const uint8_t* const* blob, con
         if (xq_check && (QX > 0 || n_hp > 1)) {   // (... and the h pieces against the whole-h quantization)
             static thread_local std::vector<uint8_t> ref;
             static std::atomic<uint64_t> calls{0}, bad{0}, hbad{0};
-            ref.assign(std::max(kc::kNativeActBytes, kc::kNativeHBytes), 0);
+            ref.assign(std::max(kc::kNativeActBytes, F->cpu_hb), 0);
             lane_quant_x(exact, nf, x, xq, ref.data());
             if (std::memcmp(ref.data(), F->cpu_act.data(), nf.act_bytes) != 0) bad.fetch_add(1);
             for (int i = 0; i < ne; ++i) {
                 lane_quant_h(exact, nf, F->cpu_ff.data() + (size_t) i * n_ff, ref.data());
-                if (std::memcmp(ref.data(), F->cpu_hq.data() + (size_t) i * kc::kNativeHBytes, nf.h_bytes) != 0)
+                if (std::memcmp(ref.data(), F->cpu_hq.data() + (size_t) i * F->cpu_hb, nf.h_bytes) != 0)
                     hbad.fetch_add(1);
             }
             if (calls.fetch_add(1) % 4096 == 4095)
@@ -3504,7 +3732,7 @@ bool Glm5Model::fast_cpu_experts(int il, int ne, const uint8_t* const* blob, con
     } else {
         F->cpu_pool->run(T, [&](int job) { gu_job(job, nullptr, nullptr); });
         for (int i = 0; i < ne; ++i)
-            lane_quant_h(exact, nf, F->cpu_ff.data() + (size_t) i * n_ff, F->cpu_hq.data() + (size_t) i * kc::kNativeHBytes);
+            lane_quant_h(exact, nf, F->cpu_ff.data() + (size_t) i * n_ff, F->cpu_hq.data() + (size_t) i * F->cpu_hb);
         F->cpu_pool->run(T, [&](int job) { dn_job(job, nullptr); });
     }
     const int64_t lp_t2 = lprof ? lp_now() : 0;
@@ -3569,6 +3797,16 @@ bool Glm5Model::fast_cpu_experts(int il, int ne, const uint8_t* const* blob, con
                 double gs = 0.0, us = 0.0;
                 tg->to_float(blob[i] + (size_t) r * nf.gu_row, row.data(), n_embd);
                 for (int c = 0; c < n_embd; ++c) gs += (double) row[(size_t) c] * x[c];
+                if (lim == (double) Glm5Geometry::kRelu2PlainLimit) {   // (nemotron_h's ReLU^2: no up rows, no clamp)
+                    const double v = std::max(gs, 0.0);
+                    hr[(size_t) r] = v * v;
+                    continue;
+                }
+                if (lim == (double) Glm5Geometry::kRelu2Limit) {   // (nemochonk's ReLU^2: no up rows)
+                    const double v = std::max(16.0 * std::tanh(gs * 0.0625), 0.0);
+                    hr[(size_t) r] = v * v;
+                    continue;
+                }
                 tu->to_float(blob[i] + Ly.gu_bytes + (size_t) r * nf.up_row, row.data(), n_embd);
                 for (int c = 0; c < n_embd; ++c) us += (double) row[(size_t) c] * x[c];
                 gs = std::min(gs, lim);
@@ -3621,7 +3859,7 @@ bool Glm5Model::fast_cpu_experts_multi(int il, int n, const int* ne, const uint8
     FastState* F = fast_;
     const Glm5Geometry& g = g_;
     const auto& Ly = F->L[(size_t) il];
-    const int n_ff = g.n_ff_exp, n_embd = g.n_embd;
+    const int n_ff = g.n_ff_exp, n_embd = g.exp_dim();   // (the experts' width: as fast_cpu_experts)
     // STRATA_GLM_CPU_MULTI_CHECK=1 (debug, slow): every column through the one-column call too, compared bit for bit
     static const bool check = getenv("STRATA_GLM_CPU_MULTI_CHECK") != nullptr;
     const auto check_cols = [&](const char* who) {
@@ -3693,7 +3931,7 @@ bool Glm5Model::fast_cpu_experts_multi(int il, int n, const int* ne, const uint8
         }
     if (F->cpu_act_m.size() < (size_t) kCols * kc::kNativeActBytes) {
         F->cpu_act_m.resize((size_t) kCols * kc::kNativeActBytes);
-        F->cpu_hq_m.resize((size_t) kPairs * kc::kNativeHBytes);
+        F->cpu_hq_m.resize((size_t) kPairs * F->cpu_hb);
         F->cpu_ff_m.resize((size_t) kPairs * n_ff);
         F->cpu_dn_m.resize((size_t) kPairs * n_embd);
     }
@@ -3733,7 +3971,7 @@ bool Glm5Model::fast_cpu_experts_multi(int il, int n, const int* ne, const uint8
     F->cpu_pool->run(T, gu_job);
     if (mstat) mt[2] = mclk::now();
     const auto quant_h = [&](int p) {
-        lane_quant_h(exact, nf, F->cpu_ff_m.data() + (size_t) p * n_ff, F->cpu_hq_m.data() + (size_t) p * kc::kNativeHBytes);
+        lane_quant_h(exact, nf, F->cpu_ff_m.data() + (size_t) p * n_ff, F->cpu_hq_m.data() + (size_t) p * F->cpu_hb);
     };
     if (par && np >= 3)
         F->cpu_pool->run(np, quant_h);
@@ -3749,7 +3987,7 @@ bool Glm5Model::fast_cpu_experts_multi(int il, int n, const int* ne, const uint8
             const void* h[kCols];
             float* o[kCols];
             for (int k = 0; k < ucnt[u]; ++k) {
-                h[k] = F->cpu_hq_m.data() + (size_t) upair[u][k] * kc::kNativeHBytes;
+                h[k] = F->cpu_hq_m.data() + (size_t) upair[u][k] * F->cpu_hb;
                 o[k] = F->cpu_dn_m.data() + (size_t) upair[u][k] * n_embd;
             }
             lane_down_rows(exact, nf, ub[u] + Ly.down_off, h, ucnt[u], o, r0, r1);
@@ -3909,6 +4147,22 @@ static bool lane_xc_wanted(bool q4x) {
 bool Glm5Model::fast_cpu_lane_setup(std::string& err) {
     FastState* F = fast_;
     const Glm5Geometry& g = g_;
+    // nemochonk: the CPU lane computes its latent ReLU^2 experts (x_exp wide in and out, [up | down] blobs: the lane's
+    // widths below are exp_dim(), its h buffers sized for n_ff 4096 - FastState::cpu_hb).  STRATA_NC_CPU_LANE=0: off,
+    // as before (RAM-tier experts over PCIe).  Not for it: the iGPU lane, the exact combine, the prompt's CPU share
+    if (g.nh) {   // (nemotron_h: its layers pass no CPU plan to the route - nemotron_fast_path.cu)
+        std::fprintf(stderr, "glm fast: CUDA%d nemotron_h: the CPU / iGPU expert lanes are off (not wired yet) - RAM-tier "
+                             "experts go over PCIe\n", dev_);
+        return true;
+    }
+    if (g.nc) {
+        const char* nv = getenv("STRATA_NC_CPU_LANE");
+        if (nv != nullptr && std::atoi(nv) == 0) {
+            std::fprintf(stderr, "glm fast: CUDA%d nemochonk: the CPU expert lane is off (STRATA_NC_CPU_LANE=0) - RAM-tier "
+                                 "experts go over PCIe\n", dev_);
+            return true;
+        }
+    }
     if (g.ernie) {   // (ERNIE-5.5: the lanes take the expert width as n_embd; its latent experts run on the GPU)
         std::fprintf(stderr, "glm fast: CUDA%d ernie: the CPU / iGPU expert lanes are off (not implemented for the latent "
                              "MoE yet) - RAM-tier experts go over PCIe\n", dev_);
@@ -4047,6 +4301,13 @@ bool Glm5Model::fast_cpu_lane_setup(std::string& err) {
     namespace kc = strata::kernels::cpu;
     F->cpu_fmt.assign(F->L.size(), kc::NativeFmt{});
     F->cpu_exact.assign(F->L.size(), 0);
+    F->cpu_hb = kc::kNativeHBytes;
+    // the experts' width (in and out): n_embd, but nemochonk's latent (the only latent model whose lane is on)
+    const int XE = g.exp_dim();
+    // nemochonk: n_ff 4096's down activation is past kNativeHBytes in every format (Q8_0 4352, Q8_K 4672, lane_q81's
+    // 5376) - its lane's h buffers take the size its layers need, up to kLaneHMax
+    constexpr size_t kLaneHMax = 8192;
+    const size_t h_max = g.nc ? kLaneHMax : kc::kNativeHBytes;
     int il_cal = -1;
     // IQ2_S blocks gathered from iq2s_grid (the same bytes, ~1.6x faster a block: Qwen3.8's UD-IQ3_XXS gate/up
     // layers' lane) - Qwen3.8 first; STRATA_IQ2S_GATHER=0 / 1 decides for any model
@@ -4068,8 +4329,11 @@ bool Glm5Model::fast_cpu_lane_setup(std::string& err) {
         }
         std::string e2;
         kc::NativeFmt f;
-        if (kc::native_fmt(Ly.gu_type, Ly.up_type, Ly.d_type, g.n_embd, g.n_ff_exp, f, e2) && f.h_bytes <= kc::kNativeHBytes) {
+        if (kc::native_fmt(Ly.gu_type, Ly.up_type, Ly.d_type, XE, g.n_ff_exp, f, e2, g.nc) &&
+            f.act_bytes <= kc::kNativeActBytes && f.h_bytes <= h_max) {
+            if (g.nc) kc::native_fmt_no_up(f);   // (no up role: the blob is [up | down], its "gate" rows the model's up)
             F->cpu_fmt[(size_t) il] = f;
+            F->cpu_hb = std::max(F->cpu_hb, (f.h_bytes + 63) & ~(size_t) 63);
             // the lane in the device's arithmetic (lane_q81: q8_1 activations, the device kernels' integer and float
             // steps), so an expert gives the same numbers on either side - where lane_q81 has vector rows for the
             // layer's types (x86 AVX2 / AVX-512; elsewhere its portable rows would slow the lane: ggml-cpu's dots
@@ -4080,12 +4344,14 @@ bool Glm5Model::fast_cpu_lane_setup(std::string& err) {
             const bool exact_on = exact_env == nullptr ? g.q4x : std::atoi(exact_env) != 0;
             F->cpu_exact[(size_t) il] =
                 exact_on && kc::lane_q81_fast(Ly.gu_type) && kc::lane_q81_fast(f.up_type) && kc::lane_q81_fast(Ly.d_type) &&
-                kc::lane_q81_act_bytes(g.n_embd) <= kc::kNativeActBytes && kc::lane_q81_act_bytes(g.n_ff_exp) <= kc::kNativeHBytes;
+                kc::lane_q81_act_bytes(XE) <= kc::kNativeActBytes && kc::lane_q81_act_bytes(g.n_ff_exp) <= h_max;
+            if (F->cpu_exact[(size_t) il] != 0)
+                F->cpu_hb = std::max(F->cpu_hb, (kc::lane_q81_act_bytes(g.n_ff_exp) + 63) & ~(size_t) 63);
         }
         if (il_cal < 0 && F->cpu_fmt[(size_t) il].n_ff > 0) il_cal = il;
     }
     if (il_cal < 0) return true;
-    fast_igpu_setup();
+    if (!g.nc) fast_igpu_setup();   // (nemochonk: the iGPU lane's kernels have no ReLU^2 / gate-less form)
     if (const char* ck = getenv("STRATA_GLM_CPU_LANE_CHECK"))   // the check's layer (below)
         if (std::atoi(ck) > 0 && std::atoi(ck) < (int) F->cpu_fmt.size() && F->cpu_fmt[(size_t) std::atoi(ck)].n_ff > 0)
             il_cal = std::atoi(ck);
@@ -4156,7 +4422,7 @@ bool Glm5Model::fast_cpu_lane_setup(std::string& err) {
     void* dp = nullptr;
     cudaHostGetDevicePointer(&dp, hp, 0);
     F->cpu_act.assign(kc::kNativeActBytes, 0);
-    F->cpu_hq.assign((size_t) k_slots(g) * kc::kNativeHBytes, 0);
+    F->cpu_hq.assign((size_t) k_slots(g) * F->cpu_hb, 0);
     F->cpu_ff.assign((size_t) k_slots(g) * g.n_ff_exp, 0.0f);
     F->cpu_dn.assign((size_t) k_slots(g) * g.n_embd, 0.0f);
     if (exl3_)   // (fast_cpu_experts' EXL3 layout, per expert)
@@ -4181,8 +4447,8 @@ bool Glm5Model::fast_cpu_lane_setup(std::string& err) {
     //      (the warm-up's last copies, a preempted worker): a Ryzen AI Max+ 395 timed an expert anywhere from 0.092 to
     //      0.159 ms on one model, and the slow readings sent the 8th of 8 RAM-tier experts over PCIe Gen4 x4 - a
     //      decode ~10% slower until the next start
-    std::vector<float> x((size_t) g.n_embd), out((size_t) g.n_embd);
-    for (int i = 0; i < g.n_embd; ++i) x[(size_t) i] = 0.01f * (float) ((i * 37) % 101 - 50);
+    std::vector<float> x((size_t) XE), out((size_t) XE);
+    for (int i = 0; i < XE; ++i) x[(size_t) i] = 0.01f * (float) ((i * 37) % 101 - 50);
     const float w4[4] = {1.0f, 1.0f, 1.0f, 1.0f};
     int set = 0;
     constexpr int kCalReps = 48;
@@ -4449,6 +4715,8 @@ bool Glm5Model::fast_cpu_lane_setup(std::string& err) {
     // the decode's own PCIe path (zero copy, above), the slower of the two timings
     const double over_ms = 0.04;
     const double pd_ms = std::max(p_ms, pz_ms);
+    F->cpu_pd_ms = pd_ms;   // (the expert helper's price, #77)
+    F->cpu_over_ms = over_ms;
     unsigned long long plan = 0;
     std::string tab;
     const char* pv = getenv("STRATA_GLM_CPU_PLAN");
@@ -4576,7 +4844,7 @@ bool Glm5Model::fast_cpu_lane_setup(std::string& err) {
     // deferral or the hc-fused answer (they add a CPU sum elsewhere); on by default for qwen4exp only (measured);
     // HIP: off by default (its RDNA expert kernels sum in another order than lane_q81)
     {
-        F->xc = lane_xc_wanted(g.q4x) && !F->defer && !exl3_ &&
+        F->xc = lane_xc_wanted(g.q4x) && !F->defer && !exl3_ && !g.nc &&   // (nemochonk: not wired - fast_nc_moe)
                 cudaMalloc((void**) &F->xpart_d, gf::xpart_floats(g.n_embd) * sizeof(float)) == cudaSuccess;
         if (F->xc) {
             cudaMemset(F->xpart_d, 0, gf::xpart_floats(g.n_embd) * sizeof(float));
@@ -4672,7 +4940,7 @@ bool Glm5Model::fast_cpu_lane_setup(std::string& err) {
         cudaFree(dx);
         cudaFree(dout);
     } else if (getenv("STRATA_GLM_CPU_LANE_CHECK") != nullptr) {
-        const int E = g.n_embd, FFE = g.n_ff_exp;
+        const int E = XE, FFE = g.n_ff_exp;   // (the experts' width: nemochonk's latent)
         const auto& Ly = F->L[(size_t) il_cal];
         const auto& nf = F->cpu_fmt[(size_t) il_cal];
         float *dh = nullptr, *dw = nullptr, *dx = nullptr, *dout = nullptr;
@@ -4717,11 +4985,21 @@ bool Glm5Model::fast_cpu_lane_setup(std::string& err) {
             double gs = 0.0, us = 0.0;
             tg->to_float(cal + (size_t) r * nf.gu_row, row.data(), E);
             for (int i = 0; i < E; ++i) gs += (double) row[(size_t) i] * xc[(size_t) i];
+            const double lim = g.lim_exp(il_cal);
+            if (lim == (double) Glm5Geometry::kRelu2PlainLimit) {   // (nemotron_h's ReLU^2: no up rows, no clamp)
+                const double v = std::max(gs * sgu, 0.0);
+                hr[(size_t) r] = v * v;
+                continue;
+            }
+            if (lim == (double) Glm5Geometry::kRelu2Limit) {   // (nemochonk's ReLU^2: no up rows)
+                const double v = std::max(16.0 * std::tanh(gs * sgu * 0.0625), 0.0);
+                hr[(size_t) r] = v * v;
+                continue;
+            }
             tu->to_float(cal + Ly.gu_bytes + (size_t) r * nf.up_row, row.data(), E);
             for (int i = 0; i < E; ++i) us += (double) row[(size_t) i] * xc[(size_t) i];
             gs *= sgu;
             us *= sgu;
-            const double lim = g.lim_exp(il_cal);
             gs = std::min(gs, lim);
             us = std::min(std::max(us, -lim), lim);
             hr[(size_t) r] = gs / (1.0 + std::exp(-gs)) * us;
@@ -4755,7 +5033,7 @@ bool Glm5Model::fast_cpu_lane_setup(std::string& err) {
     // activation's q8_1 the CPU makes itself, the down input's q8_1 blocks and the expert's rows compared as bits
     if (const char* bv = getenv("STRATA_GLM_CPU_LANE_BITS"); bv != nullptr && std::atoi(bv) > 0 && !exl3_) {
         const int reps = std::atoi(bv);
-        const int E = g.n_embd, FFE = g.n_ff_exp;
+        const int E = XE, FFE = g.n_ff_exp;
         float *dh = nullptr, *dw = nullptr, *dx = nullptr, *dout = nullptr;
         void *dxq = nullptr, *dhq = nullptr;
         cudaMalloc(&dh, (size_t) E * 4);
@@ -4766,7 +5044,7 @@ bool Glm5Model::fast_cpu_lane_setup(std::string& err) {
         cudaMalloc(&dhq, (size_t) 8 * FFE / 32 * 36);
         std::vector<float> h((size_t) E), ones((size_t) E, 1.0f), xc((size_t) E), og((size_t) E), oc((size_t) E);
         std::vector<uint8_t> xqh((size_t) E / 32 * 36), hqh((size_t) FFE / 32 * 36), a1(kc::kNativeActBytes),
-            a2(kc::kNativeActBytes), h1(kc::kNativeHBytes);
+            a2(kc::kNativeActBytes), h1(F->cpu_hb);
         uint64_t rs = 0x9E3779B97F4A7C15ull;
         const auto rnd = [&]() {
             rs ^= rs << 13;
@@ -5073,6 +5351,7 @@ bool Glm5Model::fast_warm(std::string& err) {
         int il, e;
         uint8_t* dst;    // the RAM slot, or the VRAM slot (staged)
         bool vram;
+        uint8_t* shadow = nullptr;   // a VRAM job's second copy: a free RAM slot (STRATA_GLM_LEND_SHADOW)
     };
     std::vector<Job> jobs;
     const size_t N = (size_t) F->n_keys;
@@ -5118,6 +5397,33 @@ bool Glm5Model::fast_warm(std::string& err) {
             jobs.push_back(Job{il, e, R.base + (size_t) s * R.stride, false});
             --rfree[(size_t) c];
             progress = true;
+        }
+    }
+    // THE SHADOWS (STRATA_GLM_LEND_SHADOW): the experts of the pool's lendable tail - what a prompt's lending sends
+    // out of VRAM, in the order it takes them (xpool's addresses: the layers one after another) - are also written
+    // into the RAM slots left free, from the class's end (the rules that take a free slot search from its start), 16
+    // of them left unmarked.  The first prompt's lending is then a table edit for them too.
+    size_t n_shadow = 0;
+    if (F->shadow_on && !F->ram_resident) {
+        std::vector<int> rend(F->rc.size(), 0), rleft(F->rc.size(), 0);
+        for (size_t c = 0; c < F->rc.size(); ++c) {
+            rend[c] = F->rc[c].n - 1;
+            rleft[c] = std::max(0, rfree[c] - 16);
+        }
+        for (auto& J : jobs) {
+            if (!J.vram) continue;
+            const auto& P = F->lp[(size_t) J.il];
+            const int c = F->layer_rc[(size_t) J.il];
+            const int key = J.il * g.n_expert + J.e;
+            if (c < 0 || F->slot_of[(size_t) key] < P.n_main || rleft[(size_t) c] <= 0) continue;
+            auto& R = F->rc[(size_t) c];
+            while (rend[(size_t) c] >= 0 && R.st[(size_t) rend[(size_t) c]] != FastState::kRFree) --rend[(size_t) c];
+            if (rend[(size_t) c] < 0) continue;
+            const int rs = rend[(size_t) c]--;
+            J.shadow = R.base + (size_t) rs * R.stride;
+            F->shadow_keep(R, rs, key);
+            --rleft[(size_t) c];
+            ++n_shadow;
         }
     }
     // EXL3 experts in file order: the warm-up reads whole experts (fast_read_expert_x3), and in the order the
@@ -5218,6 +5524,7 @@ bool Glm5Model::fast_warm(std::string& err) {
             uint8_t* d = base + (role == 0 ? 0 : role == 1 ? Ly.gu_bytes : Ly.down_off);
             read_slice(sh, off, len, d);
         });
+        bool any_shadow = false;
         for (int k = 0; k < nb; ++k) {
             const Job& J = jobs[b + (size_t) k];
             if (J.vram)
@@ -5225,8 +5532,14 @@ bool Glm5Model::fast_warm(std::string& err) {
                                                           cudaMemcpyHostToDevice, F->copy);
                     e != cudaSuccess)
                     return warm_lost(e, "a copy to VRAM");
+            any_shadow |= J.vram && J.shadow != nullptr;
             done_bytes += F->L[(size_t) J.il].blob;
         }
+        if (any_shadow)   // (the staged bytes once more, into the free RAM slots - beside the copies to VRAM)
+            F->workers->run(nb, [&](int k) {
+                const Job& J = jobs[b + (size_t) k];
+                if (J.vram && J.shadow != nullptr) std::memcpy(J.shadow, F->stage[(size_t) k], F->L[(size_t) J.il].blob);
+            });
         if (const cudaError_t e = cudaStreamSynchronize(F->copy); e != cudaSuccess) return warm_lost(e, "the copies to VRAM");
         if (warm_fault_test && b == 0) {   // (the test's fake fault, after the first batch's copies)
 #if defined(STRATA_USE_HIP)
@@ -5249,6 +5562,9 @@ bool Glm5Model::fast_warm(std::string& err) {
     const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
     std::fprintf(stderr, "glm fast: CUDA%d tiers warm: %zu experts (%.1f GB) in %.0f s (%.2f GB/s)\n", dev_, jobs.size(),
                  (double) total_bytes / 1e9, s, (double) total_bytes / 1e9 / std::max(1e-9, s));
+    if (n_shadow > 0)
+        std::fprintf(stderr, "glm fast: CUDA%d %zu experts of the pool's lendable tail also lie in free RAM slots "
+                             "(STRATA_GLM_LEND_SHADOW: a prompt's lending is a table edit for them)\n", dev_, n_shadow);
     return true;
 }
 
@@ -6957,6 +7273,48 @@ bool Glm5Model::fast_boundary(std::string& err, bool early) {
         F->ad_last = tb0;
         if (++F->adapt_n >= F->adapt_win) fast_replan();
     }
+    // THE TRIAL's step (fast_boundary, every decode step while one runs; the routes have drained, so the helper can be
+    // switched on or off here): the step's time into the window; at a window's end its median goes to its side and the
+    // next window starts with the helper on or off; after kHtWindows the helper is kept only when it is clearly faster
+    // (helper_trial_decide).  Declined: it stops at once and is freed at the request's end
+    const auto expert_helper_trial_step = [](FastState* F, int dev, std::chrono::steady_clock::time_point tb0) {
+        GlmExpertHelper* H = F->expert_helper.get();
+        if (H == nullptr || H->failed || F->ht_i < 0) return;
+        if (F->ht_last.time_since_epoch().count() != 0)
+            F->ht_dt.push_back((float) std::chrono::duration<double, std::milli>(tb0 - F->ht_last).count());
+        F->ht_last = tb0;
+        if (++F->ht_n < F->ht_win) return;
+        if (F->ht_i > 0 && F->ht_dt.size() >= 4) {   // (window 0: the warm-up, not counted)
+            auto mid = F->ht_dt.begin() + (std::ptrdiff_t) (F->ht_dt.size() / 2);
+            std::nth_element(F->ht_dt.begin(), mid, F->ht_dt.end());
+            const int side = strata::core::helper_trial_on(F->ht_i) ? 0 : 1;
+            F->ht_sum[side] += *mid;
+            ++F->ht_cnt[side];
+        }
+        F->ht_dt.clear();
+        F->ht_n = 0;
+        if (++F->ht_i <= FastState::kHtWindows) {
+            H->active = strata::core::helper_trial_on(F->ht_i);
+            return;
+        }
+        F->ht_i = -1;
+        const strata::core::HelperTrial tr = strata::core::helper_trial_decide(F->ht_sum, F->ht_cnt, FastState::kHtWindows / 4);
+        if (tr.keep) {
+            H->active = true;
+            std::fprintf(stderr, "expert helper trial: on %.2f tok/s, off %.2f tok/s (a decode step's median: %.2f / %.2f ms, "
+                                 "%d + %d windows of %d) -> kept\n", tr.on_rate, tr.off_rate, tr.on_ms, tr.off_ms,
+                         F->ht_cnt[0], F->ht_cnt[1], F->ht_win);
+        } else {
+            H->active = false;
+            F->ht_declined = true;
+            std::fprintf(stderr, "expert helper trial: on %.2f tok/s, off %.2f tok/s (a decode step's median: %.2f / %.2f ms, "
+                                 "%d + %d windows of %d) -> declined (the CPU lane is cheaper): the helper stops now, its pool "
+                                 "is freed at the request's end (STRATA_GLM_EXPERT_HELPER_FORCE=1 keeps it)\n",
+                         tr.on_rate, tr.off_rate, tr.on_ms, tr.off_ms, F->ht_cnt[0], F->ht_cnt[1], F->ht_win);
+        }
+        (void) dev;
+    };
+    if (F->ht_i >= 0 && F->ht_decoding) expert_helper_trial_step(F, dev_, tb0);   // (the expert helper's trial, #77)
     struct GapScan {   // the table scan's time, whichever way the function leaves
         FastState* F;
         std::chrono::steady_clock::time_point t;
@@ -7089,12 +7447,15 @@ bool Glm5Model::fast_boundary(std::string& err, bool early) {
                 }
             } else if (R.st[(size_t) s] == FastState::kRRelease) {
                 const int key = R.key[(size_t) s];
+                bool mine = false;   // (this slot was the expert's live copy: its bytes are whole)
                 if (key >= 0) {
                     upd(F->rtab_key(key), 0ull);
-                    if (F->ram_of[(size_t) key] == s) F->ram_of[(size_t) key] = -1;
+                    mine = F->ram_of[(size_t) key] == s;
+                    if (mine) F->ram_of[(size_t) key] = -1;
                 }
                 R.key[(size_t) s] = -1;
                 R.st[(size_t) s] = FastState::kRFree;
+                if (mine) F->shadow_keep(R, s, key);   // (STRATA_GLM_LEND_SHADOW: free, and still the expert's bytes)
             } else if (R.st[(size_t) s] == FastState::kRNew) {
                 R.st[(size_t) s] = FastState::kRHold;
                 upd(F->rtab_key(R.key[(size_t) s]), (unsigned long long) (R.base + (size_t) s * R.stride));
@@ -7505,6 +7866,7 @@ bool Glm5Model::fast_boundary(std::string& err, bool early) {
                 if (R.st[(size_t) m.rslot] == FastState::kRPin) {
                     R.st[(size_t) m.rslot] = FastState::kRFree;
                     R.key[(size_t) m.rslot] = -1;
+                    F->shadow_keep(R, m.rslot, m.key);   // (STRATA_GLM_LEND_SHADOW: the copy's source, whole)
                 }
                 if (F->ram_of[(size_t) m.key] == m.rslot) F->ram_of[(size_t) m.key] = -1;
                 upd(F->rtab_key((size_t) m.key), 0ull);
@@ -7517,6 +7879,7 @@ bool Glm5Model::fast_boundary(std::string& err, bool early) {
                 if (R.st[(size_t) m.rslot] == FastState::kRPin) {
                     R.st[(size_t) m.rslot] = FastState::kRFree;
                     R.key[(size_t) m.rslot] = -1;
+                    F->shadow_keep(R, m.rslot, m.key);   // (STRATA_GLM_LEND_SHADOW: the copy's source, whole)
                 }
                 if (F->ram_of[(size_t) m.key] == m.rslot) F->ram_of[(size_t) m.key] = -1;
                 upd(F->rtab_key((size_t) m.key), 0ull);
@@ -8535,9 +8898,13 @@ bool Glm5Model::fast_token(int32_t token, std::string& err) {
     if (!g.is_hy4()) abl_res(F->emb, 1, g.n_embd, F->cs);
     if (g.is_hy4()) {
         // (hy4_embed wrote state_)
-    } else if (g.qwen35() && !g.q4x && !g.raon)   // one residual stream (qwen4exp, raon: hc copies, as the others)
+    } else if (g.nc) {   // (nemochonk: the row into each of its hc streams, [stream][n_embd])
+        for (int h = 0; h < g.hc; ++h)
+            cudaMemcpyAsync(state_ + (size_t) h * g.n_embd, F->emb, (size_t) g.n_embd * sizeof(float), cudaMemcpyDeviceToDevice, F->cs);
+    } else if (g.qwen35() && !g.q4x && !g.raon) {   // one residual stream (qwen4exp, raon: hc copies, as the others)
         cudaMemcpyAsync(state_, F->emb, (size_t) g.n_embd * sizeof(float), cudaMemcpyDeviceToDevice, F->cs);
-    else
+        if (g.muse) strata::kernels::muse::norm_rows(state_, nullptr, g.norm_eps, 1, g.n_embd, F->cs);   // (muse: rms, no weight)
+    } else
         gf::embed_streams(F->emb, state_, g.n_embd, F->cs);
     if (g.q4x && !q4x_ple_issue(token, p, err)) return false;   // (the PLE rows' SSD reads, collected before layer 1)
     if (g.v41) {
@@ -8674,7 +9041,7 @@ bool Glm5Model::fast_token(int32_t token, std::string& err) {
         err = "glm fast: output head (type " + std::to_string(ow.type) + ")";
         return false;
     }
-    if (g.ink || g.giga || g.gem4) strata::kernels::ink::softcap(tail->sc_ + tail->sc_logits, g.n_vocab, g.ink_softcap, FT->cs);   // (inkling)
+    if (g.softcapped()) strata::kernels::ink::softcap(tail->sc_ + tail->sc_logits, g.n_vocab, g.ink_softcap, FT->cs, g.logit_scale());   // (inkling, giga, gemma4, muse)
     if (g.ernie) tail->ernie_multimax(tail->sc_ + tail->sc_logits, FT->cs);   // (ERNIE-5.5: MultiMax on the logits)
     // STRATA_TEST_NAN_AT=<position> (a test): that position's logits all NaN - the token path must stop with one
     // message, not read past the embedding table
@@ -9863,7 +10230,7 @@ bool Glm5Model::part_token_head(int64_t p, std::string& err) {
         err = "glm fast: output head (type " + std::to_string(ow.type) + ")";
         return false;
     }
-    if (g.ink || g.giga || g.gem4) strata::kernels::ink::softcap(sc_ + sc_logits, g.n_vocab, g.ink_softcap, FT->cs);   // (inkling)
+    if (g.softcapped()) strata::kernels::ink::softcap(sc_ + sc_logits, g.n_vocab, g.ink_softcap, FT->cs, g.logit_scale());   // (inkling, giga, gemma4, muse)
     if (FT->zero_copy) {
         gf::argmax(sc_ + sc_logits, g.n_vocab, FT->tok_hd, FT->cs);
     } else {

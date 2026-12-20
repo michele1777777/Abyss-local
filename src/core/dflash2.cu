@@ -626,14 +626,17 @@ void rms_rows(const float* x, int ldx, const float* w, float eps, int E, int row
 bool dmm(DflState* D, const WSlot& w, int n_in, int n_out, const float* x, const void* xq, float* y, int rows,
          cudaStream_t s) {
     namespace mmq = strata::prefill::mmq;
-    if (D->mq && mmq::supported(w.type) && n_in % 512 == 0 && n_out % 128 == 0) {
+    // (rows past a multiple of 128 - Muse-Glimmer's head, 202,048 = 1,578 x 128 + 64: MMQ up to it, mvn the rest.
+    // The whole head on mvn was 1.0 ms of the drafter's 3.75)
+    const int na = n_out & ~127, tail = n_out - na;
+    if (D->mq && mmq::supported(w.type) && n_in % 512 == 0 && na > 0 && (tail == 0 || gf::mvn_supported(w.type))) {
         mmq::quantize(x, nullptr, D->mq_x, w.type, n_in, n_in, rows, s);
         mmq::Product p;
         p.w = w.q;
         p.type = w.type;
-        p.w_rows = n_out;
+        p.w_rows = na;
         p.w_cols = n_in;
-        p.expert_bytes = mmq::matrix_bytes(w.type, n_out, n_in);
+        p.expert_bytes = mmq::matrix_bytes(w.type, na, n_in);
         p.n = 1;
         p.xq = D->mq_x;
         p.bounds = D->mq_bounds + 2 * rows;
@@ -643,7 +646,10 @@ bool dmm(DflState* D, const WSlot& w, int n_in, int n_out, const float* x, const
         p.dst = y;
         p.ld_dst = n_out;
         D->mq->run(p, s);
-        return true;
+        if (tail == 0) return true;
+        gf::MvJob t = {(const uint8_t*) w.q + (size_t) na * gf::row_bytes(w.type, n_in), xq, x, y + na, nullptr, 1.0f, w.type, n_in, tail};
+        t.ys = n_out;
+        return gf::mvn(&t, 1, rows, s);
     }
     gf::MvJob j = {w.q, xq, x, y, nullptr, 1.0f, w.type, n_in, n_out};
     return gf::mvn(&j, 1, rows, s);
@@ -760,16 +766,17 @@ bool Glm5Model::dflash_load(std::string& err) {
     (void) err;
     const Glm5Geometry& g = g_;
     // Flash-Next's (STRATA_Q4X_DFLASH) or the dense qwen35's (STRATA_Q35_DFLASH: Qwen3.8-27B's z-lab DFlash 2)
-    const char* path = getenv(g.q35_dense() ? "STRATA_Q35_DFLASH" : "STRATA_Q4X_DFLASH");
+    // (Muse-Glimmer: STRATA_MUSE_DFLASH=<its DFlash 2 GGUF>, opt-in - the dense mode: one residual, raw embedding rows)
+    const char* path = getenv(g.muse ? "STRATA_MUSE_DFLASH" : g.q35_dense() ? "STRATA_Q35_DFLASH" : "STRATA_Q4X_DFLASH");
     if (path == nullptr || !path[0]) return true;
     const auto refuse = [&](const std::string& why) {
         std::fprintf(stderr, "dflash: not loaded - %s\n", why.c_str());
         dflash_destroy();
         return true;   // the target runs on without the drafter
     };
-    const bool dense = g.q35_dense() && !g.loop && !g.laguna;
+    const bool dense = g.q35_dense() && !g.loop && (!g.laguna || g.muse);
     if (!(g.q4x && g.hc == 4) && !dense)
-        return refuse("Qwen3.8-Flash-Next (qwen4exp) or a dense qwen35 (Qwen3.8-27B) only");
+        return refuse("Qwen3.8-Flash-Next (qwen4exp), a dense qwen35 (Qwen3.8-27B) or Muse-Glimmer only");
     if (n_parts_ != 1 || l0_ != 0 || l1_ != g.n_layers) return refuse("one device only (no split)");
     auto* D = new DflState();
     dfl_ = D;
@@ -879,10 +886,17 @@ bool Glm5Model::dflash_load(std::string& err) {
     const auto find = [&](const std::string& n, int type, std::initializer_list<uint64_t> shape) -> const strata::TensorInfo* {
         const strata::TensorInfo* t = G.find(n);
         if (t == nullptr) { if (why.empty()) why = n + " missing"; return nullptr; }
-        bool ok = (int) t->type == type && t->shape.size() == shape.size();
+        // (trailing 1s aside: Muse-Glimmer's drafter GGUF writes every shape with 4 dims)
+        size_t nd = t->shape.size();
+        while (nd > shape.size() && t->shape[nd - 1] == 1) --nd;
+        bool ok = (int) t->type == type && nd == shape.size();
         size_t i = 0;
         for (uint64_t d : shape) ok = ok && t->shape[i++] == d;
-        if (!ok && why.empty()) why = n + " has another type or shape";
+        if (!ok && why.empty()) {
+            why = n + " has another type or shape (" + std::to_string(t->type) + ":";
+            for (uint64_t d : t->shape) why += " " + std::to_string(d);
+            why += ")";
+        }
         return ok ? t : nullptr;
     };
     bool ok = true;
@@ -893,10 +907,36 @@ bool Glm5Model::dflash_load(std::string& err) {
         D->bytes += bytes;
         return p;
     };
+    // a BF16 / F16 matrix as Q8_0 rows (Meta's INT4 drafter for Muse-Glimmer keeps the conv projections and the
+    // selector's three matrices BF16, the rest Q4_K): rounded here with the reference Q8_0 quantizer - what unsloth's
+    // Q8_0 drafter stores for the same tensors.  The drafter proposes; the verify window decides the output
+    const auto as_q8 = [&](const strata::TensorInfo& t, int64_t n_in, int64_t n_out, std::vector<uint8_t>& out) {
+        const strata::qt::Traits* ft = strata::qt::traits((int) t.type);
+        if (ft == nullptr || ft->to_float == nullptr || n_in % 32 != 0) return false;
+        std::vector<float> f((size_t) n_in * (size_t) n_out);
+        ft->to_float(G.tensor_data(t), f.data(), n_in * n_out);
+        out.resize(gf::row_bytes(kQ8_0, n_in) * (size_t) n_out);
+        return strata::qt::quantize_chunk(kQ8_0, f.data(), out.data(), 0, n_out, n_in) == out.size();
+    };
+    const auto is_float16 = [](int ty) { return ty == gf::kTypeBF16 || ty == (int) strata::qt::F16; };
     // a projection: Flash-Next's are Q8_0, the 27B drafter's Q4_K / Q6_K - any type mvn serves
     const auto raw = [&](const std::string& n, int64_t n_in, int64_t n_out, WSlot& w) {
         const strata::TensorInfo* t0 = G.find(n);
         const int ty = t0 != nullptr ? (int) t0->type : kQ8_0;
+        if (t0 != nullptr && is_float16(ty)) {
+            const strata::TensorInfo* t = find(n, ty, {(uint64_t) n_in, (uint64_t) n_out});
+            std::vector<uint8_t> q;
+            if (t == nullptr || !as_q8(*t, n_in, n_out, q)) {
+                if (why.empty()) why = n + ": the BF16 rows did not convert";
+                ok = false;
+                return;
+            }
+            void* p = dev(q.size());
+            if (p == nullptr) return;
+            ok = cudaMemcpy(p, q.data(), q.size(), cudaMemcpyHostToDevice) == cudaSuccess;
+            w = WSlot{nullptr, kQ8_0, p, n_in, n_out};
+            return;
+        }
         if (t0 != nullptr && (!gf::mvn_supported(ty) || ty == kF32 || ty == gf::kTypeBF16)) {
             if (why.empty()) why = n + ": a type the drafter's kernels do not serve";
             ok = false;
@@ -945,15 +985,25 @@ bool Glm5Model::dflash_load(std::string& err) {
     raw("selector_hidden.weight", E, kRank, D->sel_h);
     D->enc_norm = f32("enc.output_norm.weight", {uE});
     D->out_norm = f32("output_norm.weight", {uE});
-    if (const strata::TensorInfo* t0 = G.find("selector_predecessor.weight")) D->sel_type = (int) t0->type;
+    int sel_file_type = D->sel_type;
+    if (const strata::TensorInfo* t0 = G.find("selector_predecessor.weight")) sel_file_type = (int) t0->type;
+    D->sel_type = is_float16(sel_file_type) ? kQ8_0 : sel_file_type;   // (BF16 rows: served as Q8_0, as_q8 above)
     if (D->sel_type != kQ8_0 && D->sel_type != 12) return refuse("the selector's rows are neither Q8_0 nor Q4_K");
     for (int which = 0; which < 2 && ok; ++which) {
         const char* n = which == 0 ? "selector_predecessor.weight" : "selector_successor.weight";
-        const strata::TensorInfo* t = find(n, D->sel_type, {(uint64_t) kRank, (uint64_t) V});
+        const strata::TensorInfo* t = find(n, sel_file_type, {(uint64_t) kRank, (uint64_t) V});
         if (t == nullptr) { ok = false; break; }
         const size_t bytes = gf::row_bytes(D->sel_type, kRank) * (size_t) V;
+        std::vector<uint8_t> q;
+        if (sel_file_type != D->sel_type && !as_q8(*t, kRank, V, q)) {
+            if (why.empty()) why = std::string(n) + ": the BF16 rows did not convert";
+            ok = false;
+            break;
+        }
         void* p = dev(bytes);
-        if (p != nullptr) ok = cudaMemcpy(p, G.tensor_data(*t), bytes, cudaMemcpyHostToDevice) == cudaSuccess;
+        if (p != nullptr)
+            ok = cudaMemcpy(p, q.empty() ? (const void*) G.tensor_data(*t) : (const void*) q.data(), bytes,
+                            cudaMemcpyHostToDevice) == cudaSuccess;
         (which == 0 ? D->sel_pred : D->sel_succ) = (const uint8_t*) p;
     }
     if (!ok) return refuse(why.empty() ? "the weights did not upload (VRAM?)" : why);
@@ -1503,10 +1553,12 @@ bool Glm5Model::dflash_draft(int32_t y, int32_t* drafts, float* conf, std::strin
         drafts[i] = D->res_h[1 + i];
         conf[i] = D->res_conf_h[i];
     }
-    // STRATA_Q4X_DFLASH_DUMP=<file> (debug): a line a draft - the position (y's), y, the context rows | the drafts
+    // STRATA_Q4X_DFLASH_DUMP=<file> (debug): a line a draft - the position (y's), y, the context rows | the drafts | their confidences
     if (D->dump != nullptr) {
         std::fprintf(D->dump, "%lld %d %d |", (long long) pos, y, n_ctx);
         for (int i = 0; i < n; ++i) std::fprintf(D->dump, " %d", drafts[i]);
+        std::fprintf(D->dump, " |");   // (the walk's confidences)
+        for (int i = 0; i < n; ++i) std::fprintf(D->dump, " %.4f", conf[i]);
         std::fprintf(D->dump, "\n");
         std::fflush(D->dump);
     }

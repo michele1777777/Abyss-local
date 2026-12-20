@@ -2556,9 +2556,27 @@ static void glm_image_rows(strata::core::Glm5Model& model, const std::vector<int
     // positions (no rotary: relative logits and a log-position scale on the 1-D cell) - they only replace the embeddings
     // (without token_embd_norm: HF scatters the image features after the norm; ink_image_rows_raw)
     constexpr int64_t kInkImageToken = 200054;
+    // gemma4 (Gemma 4 26B-A4B): <|image|> 258880 a row, between <|image> and <image|>; the rows take the text's own
+    // 1-D positions (no M-RoPE), unscaled, and a window layer reads an image's run both ways (gemma4_fast_path.cu)
+    constexpr int64_t kGem4ImageToken = 258880;
+    // nemochonk (NemoChonk-Nano, Mistral 5 Nano): [IMG] 10 a row - a grid row's cells, an [IMG_BREAK] row after every
+    // grid row but the last (the encoder's own v.token_embd.img_break, in the record) - then [IMG_END] as a token; the
+    // rows take the text's own 1-D positions (the model has no rotary), are read causally like text, unscaled, and go
+    // into each of the 3 residual streams as a token's row does
+    constexpr int64_t kNcImageToken = 10;
+    // muse (Muse-Glimmer-1.5): <|patch|> 200092 a row (what the chat template writes for a picture), between
+    // <|image_start|> and <|image_end|>; the rows take the text's own 1-D positions (no M-RoPE: the window layers'
+    // rotary reads them as any token's), go through the embedding's RMS norm as a token's row does, and are read
+    // causally - the token path, the prompt path and the verify window see an image row as a token's
+    constexpr int64_t kMuseImageToken = 200092;
     const bool img_ling = model.geometry().ling;
-    const bool img_mrope = (model.geometry().qwen35() && !model.geometry().v41) || model.geometry().is_hy4();
+    const bool img_mrope = (model.geometry().qwen35() && !model.geometry().v41 && !model.geometry().gem4 &&
+                            !model.geometry().nc && !model.geometry().muse) ||
+                           model.geometry().is_hy4();
     const int64_t image_token = model.geometry().v41 ? kV41ImageToken : model.geometry().is_hy4() ? kHy4ImageToken
+                                : model.geometry().gem4 ? kGem4ImageToken
+                                : model.geometry().nc ? kNcImageToken
+                                : model.geometry().muse ? kMuseImageToken
                                 : model.geometry().ink ? kInkImageToken
                                 : img_ling ? kLingImageToken : img_mrope ? kQwenImageToken : kGlmImageToken;
     const int64_t E = model.geometry().is_hy4() ? model.geometry().hy_dim : model.geometry().n_embd;
@@ -3228,6 +3246,11 @@ static int glm_pack_generate(const Options& o) {
                 reuse = back;
             }
         }
+        // gemma4: an image's run of rows is read whole at its first position (its window layers attend both ways
+        // inside it), so a state that ends inside a run cannot continue it - the prompt is read again
+        if (reuse > 0 && model.geometry().gem4 && std::binary_search(cur_img_pos.begin(), cur_img_pos.end(), (int64_t) reuse) &&
+            std::binary_search(cur_img_pos.begin(), cur_img_pos.end(), (int64_t) reuse - 1))
+            reuse = 0;
         if (reuse == 0) {
             model.reset();
             snap_tokens.clear();   // (the reset cleared the caches its snapshot reads: no restore of it from here)
@@ -3957,7 +3980,7 @@ static int glm_pack_generate(const Options& o) {
             // single tokens among the windows (a step that kept no draft) run among the windows' experts and are
             // slower: at 32K on a 24 GB pool they took 16.5 ms against the plain token's 7.9, so drafting at 97 tok/s
             // against 127 without it passed as a win
-            static const int ink_probe_every = [] {
+            static const int ink_probe_every_env = [] {
                 const char* v = std::getenv("STRATA_INK_DSPARK_PROBE");
                 return v == nullptr ? 256 : std::max(0, std::atoi(v));
             }();
@@ -3966,7 +3989,26 @@ static int glm_pack_generate(const Options& o) {
             // its early rule (a measure cut short at 4 steps) off there: on a 4K English prompt it cut drafting that wins
             // (+7.6% against +20.1% without it, median of 3); and CJK answers skip the drafter outright (q4_cjk below)
             const bool q4_gate = model.dflash_cut_width();
-            const bool ink_gate = (ink_dsp || q4_gate) && ink_gate_env;
+            // (and NemoChonk-Nano's MTP block, 2026-12-20: a window of 2 columns costs ~1.5 tokens and a draft ~0.9 ms,
+            // so text whose drafts are seldom kept decodes slower with it than without - the same gate switches the
+            // drafter off while its measured tokens a ms stay under the plain token's.  STRATA_NC_MTP_GATE=0: off)
+            static const bool nc_gate_env = [] {
+                const char* v = std::getenv("STRATA_NC_MTP_GATE");
+                return v == nullptr || std::atoi(v) != 0;
+            }();
+            const bool nc_gate = model.geometry().nc && model.q35_mtp_on() && nc_gate_env;
+            const bool ink_gate = (ink_dsp || q4_gate || nc_gate) && ink_gate_env;
+            // (nemochonk: no probes by default - STRATA_NC_MTP_PROBE=<n>, as STRATA_INK_DSPARK_PROBE.  Its windows keep
+            // the RAM tier's experts on the CPU lane and promote nothing, so the single tokens among the windows cost
+            // what the plain token does (6.6 against 6.55 ms measured) and the gate reads them from the window table;
+            // the probes' 30 plain steps took 5% off a 128-token answer whose drafts paid.  After a loss the skipped
+            // steps are the plain token's measure)
+            static const int nc_probe_every = [] {
+                const char* v = std::getenv("STRATA_NC_MTP_PROBE");
+                return v == nullptr ? 0 : std::max(0, std::atoi(v));
+            }();
+            const bool nc_only = nc_gate && !ink_dsp && !q4_gate;
+            const int ink_probe_every = nc_only ? nc_probe_every : ink_probe_every_env;
             // STRATA_Q4X_DFLASH_CJK (default 1): Qwen4's DFlash 2 rests while the answer's last 16 tokens are mostly kana /
             // CJK - Japanese kept ~45% of its drafts and the gate's measures still cost 2-3% there
             static const double q4_cjk_min = [] {   // (the share; 0 off)
@@ -4020,9 +4062,10 @@ static int glm_pack_generate(const Options& o) {
                     ++ink_probes;
                 }
                 // (the plain steps' median once 4 are measured, else the single tokens among the windows)
-                const double one = ink_probe_every > 0 && ink_base_n >= 4 ? ink_base : cw_n[1] > 0 ? cw[1] : 0.0;
+                const double one = (ink_probe_every > 0 || nc_only) && ink_base_n >= 4 ? ink_base : cw_n[1] > 0 ? cw[1] : 0.0;
                 if (one <= 0.0) return;
-                const bool early = ink_early > 0 && !q4_gate && ink_n >= ink_early && ink_n < 16 && ink_tok / ink_ms < 0.85 / one;
+                // (nemochonk: no early end either - 4 steps without a kept draft are common inside prose that pays)
+                const bool early = ink_early > 0 && !q4_gate && !nc_only && ink_n >= ink_early && ink_n < 16 && ink_tok / ink_ms < 0.85 / one;
                 if (ink_n < 16 && !early) return;
                 static const bool ink_glog = std::getenv("STRATA_INK_DSPARK_GATE_LOG") != nullptr;   // (a measure's end)
                 if (ink_glog)
@@ -4232,6 +4275,10 @@ static int glm_pack_generate(const Options& o) {
                                     if (cw_n[c2] < 3) { bk = c2 - 1; break; }
                             k = bk;
                         }
+                        // STRATA_Q35_DFLASH_NOVERIFY=1 (debug): the drafts made and dumped (STRATA_Q4X_DFLASH_DUMP), none
+                        // verified - a draft at every position, for the offline study of the step's policy
+                        static const bool dfl_noverify = std::getenv("STRATA_Q35_DFLASH_NOVERIFY") != nullptr;
+                        if (dfl_noverify) k = 0;
                         ++dfl_n;
                     } else {
                         // (a draft the drafter did not make: -1, the ones after it too - every drafter: the NextN

@@ -129,8 +129,26 @@ constexpr float kGeluLimit = -2.0f;
 __device__ __forceinline__ float gelu_glu(float g, float u) {
     return 0.5f * g * (1.0f + tanhf(0.7978845608028654f * (g + 0.044715f * g * g * g))) * u;
 }
+// NemoChonk's ReLU^2 (Mistral 5: every FFN, no gate role), selected by the negative limit kRelu2Limit (-3;
+// Glm5Geometry::kRelu2Limit): relu(16 tanh(g / 16))^2 of the GATE rows' dot alone (the blob's first rows are the
+// model's "up" rows) - the up operand is not part of it, and the expert kernels skip the up rows' dot under it
+constexpr float kRelu2Limit = -3.0f;
+__device__ __forceinline__ float relu2_clamp(float g) {
+    const float t = fmaxf(16.0f * tanhf(g * 0.0625f), 0.0f);
+    return t * t;
+}
+// Nemotron-H's ReLU^2 (NVIDIA Cascade-3: the experts' and the shared expert's, no gate role either), selected by
+// kRelu2PlainLimit (-3.5; Glm5Geometry::kRelu2PlainLimit): relu(g)^2, no clamp.  relu2_lim: either ReLU^2 - the gate
+// rows alone, no up rows read
+constexpr float kRelu2PlainLimit = -3.5f;
+__device__ __forceinline__ float relu2_plain(float g) {
+    const float t = fmaxf(g, 0.0f);
+    return t * t;
+}
+__device__ __forceinline__ bool relu2_lim(float limit) { return limit == kRelu2Limit || limit == kRelu2PlainLimit; }
 __device__ __forceinline__ float neg_act(float limit, float g, float u) {
-    return limit == kGeluLimit ? gelu_glu(g, u) : situ_act(g, u);
+    return limit == kGeluLimit ? gelu_glu(g, u) : limit == kRelu2Limit ? relu2_clamp(g)
+           : limit == kRelu2PlainLimit ? relu2_plain(g) : situ_act(g, u);
 }
 // Ling's clamped SwiGLU (llama.cpp's bailingmoe3 form, the model's own): min(silu(g), l) * clamp(u, -l, l), selected
 // by a limit of -(kLlamaClamp + l) (Glm5Geometry::lim_at; below SITU's negative limits)
@@ -1321,6 +1339,7 @@ __device__ __forceinline__ float any_row_dot(int type, const void* w, int row, c
     switch (type) {
         case kTypeF32: return row_dot_f32((const float*) w + (size_t) row * n_in, xf, n_in, lane);
         case kTypeBF16: return row_dot_bf16((const uint16_t*) w + (size_t) row * n_in, xf, n_in, lane);
+        case kTypeQ8F: return row_dot_q8_0f((const uint8_t*) w + (size_t) row * (n_in / 32) * 34, xf, n_in, lane);
 #define GF_CASE(T) case T: return row_dot<T>((const uint8_t*) w + (size_t) row * rbytes<T>(n_in), (const block_q8_1*) xq, n_in, lane);
         GF_CASE(12) GF_CASE(13) GF_CASE(14) GF_CASE(8) GF_CASE(16) GF_CASE(18) GF_CASE(19) GF_CASE(23) GF_CASE(10) GF_CASE(11)
         GF_CASE(17) GF_CASE(22) GF_CASE(21) GF_CASE(29) GF_CASE(20) GF_CASE(7) GF_CASE(42) GF_CASE(2) GF_CASE(3) GF_CASE(143)
@@ -1334,6 +1353,7 @@ __device__ __forceinline__ size_t any_row_bytes(int type, int n_in) {
     switch (type) {
         case kTypeF32: return (size_t) n_in * 4;
         case kTypeBF16: return (size_t) n_in * 2;
+        case kTypeQ8F: return (size_t) (n_in / 32) * 34;
 #define GF_CASE(T) case T: return rbytes<T>(n_in);
         GF_CASE(12) GF_CASE(13) GF_CASE(14) GF_CASE(8) GF_CASE(16) GF_CASE(18) GF_CASE(19) GF_CASE(23) GF_CASE(10) GF_CASE(11)
         GF_CASE(17) GF_CASE(22) GF_CASE(21) GF_CASE(29) GF_CASE(20) GF_CASE(7) GF_CASE(42) GF_CASE(2) GF_CASE(3) GF_CASE(143)
@@ -1382,6 +1402,17 @@ __device__ __forceinline__ float any_row_dot_part(int type, const void* w, int r
                      __uint_as_float(v.y << 16) * a.z + __uint_as_float(v.y & 0xffff0000u) * a.w +
                      __uint_as_float(v.z << 16) * b.x + __uint_as_float(v.z & 0xffff0000u) * b.y +
                      __uint_as_float(v.w << 16) * b.z + __uint_as_float(v.w & 0xffff0000u) * b.w;
+            }
+            return s;
+        }
+        case kTypeQ8F: {
+            const uint8_t* r = (const uint8_t*) w + (size_t) row * (n_in / 32) * 34;
+            const float4* x4 = (const float4*) xf;
+            const int n4 = n_in / 4;
+            float s = 0.0f;
+            for (int k = n4 * p / split + lane; k < n4 * (p + 1) / split; k += 32) {
+                const float4 a = q8_0_at4(r, (size_t) k), b = x4[k];
+                s += a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w;
             }
             return s;
         }
@@ -1772,6 +1803,230 @@ __global__ void __launch_bounds__(256) mvn_kernel_ts(const __grid_constant__ MvB
 #pragma unroll
             for (int p = 0; p < SPLIT; ++p) t += s_part[c][warp + p];
             J.y[(size_t) c * ys + row] = J.alpha * t + (J.bias ? J.bias[row] : 0.0f);
+        }
+    }
+}
+
+// ... mvn_kernel_t / mvn_kernel_ts with R rows a warp (a warp group): each column's activation blocks loaded once
+// for both rows - at 3+ columns the window's Q4_K GEMVs were bound by those loads (Muse-Glimmer's 7-column gate/up
+// 224 us, 2.4x a token's).  A row's sums are the same loop as mv_kernel_t / mv_kernel_ts (the same lane-strided k
+// range, the same warp_sum, the parts added in order): the same bits.  The rows a block: 2 * MV_ROWS / SPLIT
+template<int T, int SPLIT, int NC, int R>
+__global__ void __launch_bounds__(256) mvn_kernel_t2(const __grid_constant__ MvBatch b) {
+    constexpr int RPB = MV_ROWS / SPLIT;
+    __shared__ float s_part[SPLIT > 1 ? R : 1][NC][SPLIT > 1 ? MV_ROWS : 1];
+    const int bid = blockIdx.x;
+    int ji = 0;
+    while (ji < b.n - 1 && bid >= b.blk_end[ji]) ++ji;
+    const MvJob& J = b.j[ji];
+    const int blk0 = ji ? b.blk_end[ji - 1] : 0;
+    const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
+    const int row0 = (bid - blk0) * R * RPB + R * (warp / SPLIT), part = warp % SPLIT;
+    using Fm = F<T>;
+    const int xs = J.xs ? J.xs : J.n_in / 32;
+    const size_t ys = J.ys ? (size_t) J.ys : (size_t) J.n_out;
+    const size_t rb = rbytes<T>(J.n_in);
+    float acc[R][NC];
+#pragma unroll
+    for (int r = 0; r < R; ++r)
+#pragma unroll
+        for (int c = 0; c < NC; ++c) acc[r][c] = 0.0f;
+    if (row0 < J.n_out) {
+        const uint8_t* w[R];
+#pragma unroll
+        for (int r = 0; r < R; ++r)   // (rows past n_out read the last one: their sums are dropped)
+            w[r] = (const uint8_t*) J.w + (size_t) min(row0 + r, J.n_out - 1) * rb;
+        const block_q8_1* x = (const block_q8_1*) J.xq;
+        const int nk = J.n_in / Fm::qk * Fm::ipb;
+        const int k0 = nk * part / SPLIT, k1 = nk * (part + 1) / SPLIT;
+        for (int k = k0 + lane; k < k1; k += 32) {
+            const int kbx = k / Fm::ipb, iqs = Fm::step * (k % Fm::ipb);
+#pragma unroll
+            for (int c = 0; c < NC; ++c) {
+                const block_q8_1* xc = x + (size_t) c * xs + kbx * (Fm::qk / 32);
+#pragma unroll
+                for (int r = 0; r < R; ++r) acc[r][c] += Fm::dot(w[r], xc, kbx, iqs);
+            }
+        }
+    }
+#pragma unroll
+    for (int r = 0; r < R; ++r)
+#pragma unroll
+        for (int c = 0; c < NC; ++c) {
+            const float v = warp_sum(acc[r][c]);
+            if constexpr (SPLIT == 1) {
+                if (lane == 0 && row0 + r < J.n_out)
+                    J.y[(size_t) c * ys + row0 + r] = J.alpha * v + (J.bias ? J.bias[row0 + r] : 0.0f);
+            } else {
+                if (lane == 0) s_part[r][c][warp] = v;
+            }
+        }
+    if constexpr (SPLIT > 1) {
+        __syncthreads();
+        if (part == 0 && lane == 0) {
+#pragma unroll
+            for (int r = 0; r < R; ++r) {
+                const int row = row0 + r;
+                if (row >= J.n_out) break;
+#pragma unroll
+                for (int c = 0; c < NC; ++c) {
+                    float t = 0.0f;
+#pragma unroll
+                    for (int p = 0; p < SPLIT; ++p) t += s_part[r][c][warp + p];
+                    J.y[(size_t) c * ys + row] = J.alpha * t + (J.bias ? J.bias[row] : 0.0f);
+                }
+            }
+        }
+    }
+}
+
+// ... Q4_K against NC columns with the activations packed a dot call (mvn_mv with a pack scratch, gf::mvn_pack_scratch):
+// dot_q4_K reads, for call k of a row (kbx = k / 16, the pair of q8_1 blocks o = (k % 16) / 4, the int j = k % 4 of
+// each), 4 ints and 2 scales of the column and adds the two halves' sums of the 8 bytes (the mins' side).  The pack
+// (q4p_pack_kernel, once a launch's activations) holds a call's 32 bytes in the order the dots read them: 16 B of
+// ints and 16 B of floats (the 2 scales, and p_i = d8_i * the sum of the half's 8 bytes), in chunks of 32 calls -
+// chunk k / 32: per column 512 B of ints then 512 B of floats, a call's slot k % 32.  A warp's 32 lanes read 512
+// contiguous bytes a load at a fixed offset from one pointer that moves a chunk a pass ([k][column] cells took 32
+// lines a load and ran 2x slower at 4 / 8 columns).  p_i is exact in a float (11 bits x 11 bits), so fma(p_i, m_i, .)
+// rounds the same real number as dot_q4_K's fma(d8_i, float(sum_i * m_i), .).  A row's
+// sums are dot_q4_K's operations in its order (FFMA / FMUL as mv_kernel_t's, written out so no contraction choice is
+// left to the compiler), the lanes, warp_sum and the parts as mvn_kernel_t2: the same bits (mvn_pack_bench, the
+// window's logits).  Per dot and column: 2 loads instead of 6, no dp4a for the mins' side, 15 operations instead of
+// ~26 - Muse-Glimmer's 8-column window was bound by them (gate + up 157 us against ~95 at the memory's speed).
+// The registers decide the rest (64: 4 blocks an SM, 80: 3, more: 2 - the 8-column kernel at 86 ran 1.5x slower than
+// at 80): a lane's block offsets are fixed over its passes (k += 32: two blocks on, the same o and j), so the loop
+// moves pointers and nothing else.  R rows a warp: 2 up to 4 columns, 4 from 5 (measured, RTX 5090, us at 8 columns,
+// 2 -> 4 rows: gate + up 137 -> 126, q/k/v/gate 33 -> 28, down x3 197 -> 185, the head 732 -> 684; at 2-4 columns 4
+// rows lose).  HDR: a block's d, dmin and scales in one 16-byte load where the rows lie on 16 bytes (2-4% over three
+// loads).  Tried and dropped: 64 registers by __launch_bounds__ (spills), a prefetch of the row or of the next pass
+constexpr int kQ4pChunk = 1024;   // bytes of a chunk's column: 32 calls x (16 B ints + 16 B floats)
+__device__ __forceinline__ size_t q4p_cell(int k, int c, int nc) {
+    return ((size_t) (k >> 5) * nc + c) * kQ4pChunk + (size_t) (k & 31) * 16;
+}
+__global__ void q4p_pack_kernel(const block_q8_1* __restrict__ x, int xs, int nk, int nc, uint8_t* __restrict__ out) {
+    STRATA_PDL_ENTRY();
+    const int t = blockIdx.x * blockDim.x + threadIdx.x;
+    if (t >= nk * nc) return;
+    const int c = t / nk, k = t - c * nk;
+    const int kbx = k >> 4, o = (k >> 2) & 3, j = k & 3;
+    const block_q8_1* b = x + (size_t) c * xs + (size_t) kbx * 8 + 2 * o;
+    const int u0 = ((const int*) b[0].qs)[j], u1 = ((const int*) b[0].qs)[j + 4];
+    const int u2 = ((const int*) b[1].qs)[j], u3 = ((const int*) b[1].qs)[j + 4];
+    const float d0 = __low2float(b[0].ds), d1 = __low2float(b[1].ds);
+    const float p0 = __fmul_rn(d0, (float) __dp4a(0x01010101, u1, __dp4a(0x01010101, u0, 0)));
+    const float p1 = __fmul_rn(d1, (float) __dp4a(0x01010101, u3, __dp4a(0x01010101, u2, 0)));
+    uint8_t* cell = out + q4p_cell(k, c, nc);
+    *(int4*) cell = make_int4(u0, u1, u2, u3);
+    *(float4*) (cell + 512) = make_float4(d0, d1, p0, p1);
+}
+template<int SPLIT, int NC, int R, int HDR>
+__global__ void __launch_bounds__(256) mvn_kernel_q4p(const __grid_constant__ MvBatch b) {
+    constexpr int RPB = MV_ROWS / SPLIT;
+    __shared__ float s_part[SPLIT > 1 ? R : 1][NC][SPLIT > 1 ? MV_ROWS : 1];
+    const int bid = blockIdx.x;
+    int ji = 0;
+    while (ji < b.n - 1 && bid >= b.blk_end[ji]) ++ji;
+    const MvJob& J = b.j[ji];
+    const int blk0 = ji ? b.blk_end[ji - 1] : 0;
+    const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
+    const int row0 = (bid - blk0) * R * RPB + R * (warp / SPLIT), part = warp % SPLIT;
+    float acc[R][NC];
+#pragma unroll
+    for (int r = 0; r < R; ++r)
+#pragma unroll
+        for (int c = 0; c < NC; ++c) acc[r][c] = 0.0f;
+    if (row0 < J.n_out) {
+        const size_t rb = rbytes<12>(J.n_in);
+        const int nk = J.n_in / 256 * 16;
+        const int k0 = nk * part / SPLIT + lane, k1 = nk * (part + 1) / SPLIT;
+        // the lane's call inside a block: o = (k % 16) / 4, j = k % 4 - fixed (k += 32); its block (k / 16) moves by 2
+        const int o = (k0 >> 2) & 3, jq = k0 & 3, jm = o & 1;
+        const bool hi = o >= 2;
+        // (rows past n_out read the last one: their sums are dropped)
+        const uint8_t* pw[R];
+#pragma unroll
+        for (int r = 0; r < R; ++r)
+            pw[r] = (const uint8_t*) J.w + (size_t) min(row0 + r, J.n_out - 1) * rb + (size_t) (k0 >> 4) * sizeof(block_q4_K);
+        const uint8_t* px = (const uint8_t*) J.xq + q4p_cell(k0, 0, NC);
+        const int oq = 16 + 32 * o + 4 * jq, os = 4 + 2 * jm, hs = 16 * jm;
+        (void) os; (void) hs;
+        for (int k = k0; k < k1; k += 32) {
+            int vl0[R], vl1[R], vh0[R], vh1[R], sc0[R], sc1[R];
+            float m0[R], m1[R], dx[R], dy[R];
+#pragma unroll
+            for (int r = 0; r < R; ++r) {
+                const int* ql = (const int*) (pw[r] + oq);
+                const int v0 = ql[0], v1 = ql[4];
+                uint32_t s0, s2, s4, dmw;
+                if constexpr (HDR != 0) {   // (rows on 16 bytes: the block's first 16 - d, dmin, 12 scale bytes - one load)
+                    const uint4 h = *(const uint4*) pw[r];
+                    dmw = h.x;
+                    s0 = (h.y >> hs) & 0xffff;
+                    s2 = (h.z >> hs) & 0xffff;
+                    s4 = (h.w >> hs) & 0xffff;
+                } else {
+                    const uint16_t* scales = (const uint16_t*) (pw[r] + os);
+                    s0 = scales[0], s2 = scales[2], s4 = scales[4];
+                    dmw = *(const uint32_t*) pw[r];
+                }
+                const uint32_t a0 = hi ? (((s4 >> 0) & 0x0f0f) | ((s0 & 0xc0c0) >> 2)) : (s0 & 0x3f3f);
+                const uint32_t a1 = hi ? (((s4 >> 4) & 0x0f0f) | ((s2 & 0xc0c0) >> 2)) : (s2 & 0x3f3f);
+                vl0[r] = v0 & 0x0f0f0f0f;
+                vl1[r] = v1 & 0x0f0f0f0f;
+                vh0[r] = (v0 >> 4) & 0x0f0f0f0f;
+                vh1[r] = (v1 >> 4) & 0x0f0f0f0f;
+                sc0[r] = (int) (a0 & 0xff);
+                sc1[r] = (int) ((a0 >> 8) & 0xff);
+                m0[r] = (float) (int) (a1 & 0xff);
+                m1[r] = (float) (int) ((a1 >> 8) & 0xff);
+                dx[r] = __half2float(__ushort_as_half((unsigned short) (dmw & 0xffff)));
+                dy[r] = __half2float(__ushort_as_half((unsigned short) (dmw >> 16)));
+                pw[r] += 2 * sizeof(block_q4_K);
+            }
+#pragma unroll
+            for (int c = 0; c < NC; ++c) {
+                const int4 u = *(const int4*) (px + (size_t) c * kQ4pChunk);
+                const float4 f = *(const float4*) (px + (size_t) c * kQ4pChunk + 512);
+#pragma unroll
+                for (int r = 0; r < R; ++r) {
+                    const int dot0 = __dp4a(vl1[r], u.y, __dp4a(vl0[r], u.x, 0));
+                    const int dot1 = __dp4a(vh1[r], u.w, __dp4a(vh0[r], u.z, 0));
+                    const float sd = __fmaf_rn(f.y, (float) (dot1 * sc1[r]), __fmaf_rn(f.x, (float) (dot0 * sc0[r]), 0.0f));
+                    const float sm = __fmaf_rn(f.w, m1[r], __fmaf_rn(f.z, m0[r], 0.0f));
+                    acc[r][c] = __fadd_rn(acc[r][c], __fmaf_rn(dx[r], sd, -__fmul_rn(dy[r], sm)));
+                }
+            }
+            px += (size_t) NC * kQ4pChunk;
+        }
+    }
+    const size_t ys = J.ys ? (size_t) J.ys : (size_t) J.n_out;
+#pragma unroll
+    for (int r = 0; r < R; ++r)
+#pragma unroll
+        for (int c = 0; c < NC; ++c) {
+            const float v = warp_sum(acc[r][c]);
+            if constexpr (SPLIT == 1) {
+                if (lane == 0 && row0 + r < J.n_out)
+                    J.y[(size_t) c * ys + row0 + r] = J.alpha * v + (J.bias ? J.bias[row0 + r] : 0.0f);
+            } else {
+                if (lane == 0) s_part[r][c][warp] = v;
+            }
+        }
+    if constexpr (SPLIT > 1) {
+        __syncthreads();
+        if (part == 0 && lane == 0) {
+#pragma unroll
+            for (int r = 0; r < R; ++r) {
+                const int row = row0 + r;
+                if (row >= J.n_out) break;
+#pragma unroll
+                for (int c = 0; c < NC; ++c) {
+                    float t = 0.0f;
+#pragma unroll
+                    for (int p = 0; p < SPLIT; ++p) t += s_part[r][c][warp + p];
+                    J.y[(size_t) c * ys + row] = J.alpha * t + (J.bias ? J.bias[row] : 0.0f);
+                }
+            }
         }
     }
 }
@@ -4517,6 +4772,11 @@ moe_gate_up_kernel(MoeDev d, int k, int n_embd, int n_ff, float limit,
         rows_dot_rdna<TG, 2 * RPW>(rows, xq, n_embd, lane, tab, s_sign, s, DIRECT, WIDE);
     } else
 #endif
+    if (relu2_lim(limit)) {   // (nemochonk, nemotron_h: no up role in the blob [up-as-gate | down] - the gate rows alone)
+        rows_dot<TG, RPW>(rows, xq, n_embd, lane, tab, s);
+#pragma unroll
+        for (int j = 0; j < RPW; ++j) s[RPW + j] = 0.0f;
+    } else
     rows_dot<TG, 2 * RPW>(rows, xq, n_embd, lane, tab, s);
     }
     if (lane == 0) {
@@ -5057,7 +5317,8 @@ template <int K>
 __global__ void __launch_bounds__(1024) rms_q8_kernel(float* __restrict__ h, const float* __restrict__ add,
                                                       const float* __restrict__ w, float eps, int n,
                                                       float* __restrict__ x, block_q8_1* __restrict__ xq,
-                                                      int64_t hs = 0, int64_t as = 0, int64_t xs = 0, int64_t qs = 0) {
+                                                      int64_t hs = 0, int64_t as = 0, int64_t xs = 0, int64_t qs = 0,
+                                                      const float* __restrict__ pw = nullptr, float peps = 0.0f) {
     __shared__ float sred[32];
     if (blockIdx.x > 0) {
         h += blockIdx.x * hs;
@@ -5067,13 +5328,28 @@ __global__ void __launch_bounds__(1024) rms_q8_kernel(float* __restrict__ h, con
     }
     const int tid = threadIdx.x, lane = tid & 31;
     float v[K];
+    // pw (muse's sandwich norms, rms_q8_post): add is first RMS-normed with weight pw (eps peps) - norm_rows' work in
+    // this launch, add itself left as it is
+    float pinv = 1.0f;
+    if (pw != nullptr) {
+        float ps = 0.0f;
+#pragma unroll
+        for (int i = 0; i < K; ++i) {
+            const int e = tid + 1024 * i;
+            v[i] = e < n ? add[e] : 0.0f;
+            ps += v[i] * v[i];
+        }
+        ps = block_sum(ps, sred);
+        pinv = rsqrtf(ps / (float) n + peps);
+        __syncthreads();   // (sred again below)
+    }
     float ss = 0.0f;
 #pragma unroll
     for (int i = 0; i < K; ++i) {
         const int e = tid + 1024 * i;
         float t = e < n ? h[e] : 0.0f;
         if (add != nullptr && e < n) {
-            t += add[e];
+            t += pw != nullptr ? v[i] * pinv * pw[e] : add[e];
             h[e] = t;
         }
         v[i] = t;
@@ -5153,6 +5429,7 @@ int mv_type_ok(int t) {
         case kTypeF32: case kTypeBF16: case 12: case 13: case 14: case 8: case 16: case 18: case 19: case 23: case 10: case 11:
         case 17: case 22: case 21: case 29: case 20: case 7: case 42: case 2: case 3: case 143: return 1;
         case exl3::kTypeEXL3: return 1;   // forwarded to the EXL3 kernels (mv below)
+        case kTypeQ8F: return 2;          // mv() only, and no file's type (mv_supported: false)
         default: return 0;
     }
 }
@@ -5175,12 +5452,13 @@ void launch_check(const char* what) {
 
 }  // namespace
 
-bool mv_supported(int type) { return mv_type_ok(type) != 0; }
+bool mv_supported(int type) { return mv_type_ok(type) == 1; }
 
 bool moe_supported(int type) {   // moe_gate_up's and moe_down's instantiations
     return type == 10 || type == 11 || type == 12 || type == 13 || type == 14 || type == 16 || type == 17 ||
            type == 18 || type == 19 || type == 20 || type == 21 || type == 22 || type == 23 || type == 29 || type == 39 ||
-           type == 7 || type == 6 || type == 8 || type == 42 || type == 40;   // (40: NVFP4, its scale_2 in MoeDev::nv_scale)   // (Qwen3.8 GGUFs: unsloth's Q5_1 / Q5_0 / Q8_0, ISTA's Q2_0 down experts)
+           type == 7 || type == 6 || type == 8 || type == 42 || type == 40 || type == 2;   // (2: Q4_0 - Cascade-3's experts)
+    //   // (40: NVFP4, its scale_2 in MoeDev::nv_scale)   // (Qwen3.8 GGUFs: unsloth's Q5_1 / Q5_0 / Q8_0, ISTA's Q2_0 down experts)
 }
 
 int launch_errors() { return g_launch_errors.load(std::memory_order_relaxed) + exl3::launch_errors(); }
@@ -5362,6 +5640,13 @@ bool mvn(const MvJob* jobs, int n, int nc, cudaStream_t s) {
 }
 
 void mv_force_q6k_split(int split4) { g_q6k_force.store(split4); }
+std::atomic<void*> g_mvn_pack{nullptr};
+std::atomic<size_t> g_mvn_pack_bytes{0};
+size_t mvn_pack_bytes(int n_in, int nc) { return (size_t) ((n_in / 16 + 31) / 32) * (size_t) nc * kQ4pChunk; }
+void mvn_pack_scratch(void* buf, size_t bytes) {
+    g_mvn_pack_bytes.store(buf != nullptr ? bytes : 0);
+    g_mvn_pack.store(buf);
+}
 void mv_force_split(int split) { g_split_force.store(split == 2 || split == 4 || split == 1 ? split : -1); }
 bool mv_q6k_split_choice() { return mv_tune().q6k_split; }
 int mv_split_rule(int type, int n_out) {
@@ -5464,13 +5749,104 @@ bool mvn_mv(const MvJob* jobs, int n, int nc, cudaStream_t s) {
             const int split = sforce > 0 ? sforce
                             : split_env >= 0 ? (split_env == 2 || split_env == 4 ? split_env : 1)
                             : (acc < 256 || (q6k_split && T == 14 && acc <= 4096)) ? 4 : 1;
-            if (split > 1) {
-                const int rpb = MV_ROWS / split;
+            // (3+ columns: two rows a warp, mvn_kernel_t2 - the same bits; STRATA_GLM_MVN_2ROW=0: one.  Q4_K / Q5_K / Q6_K
+            // only by default: Q8_0 measured slower two rows a warp - RTX 5090, synthetic rows, 7 columns: 6656 x 19968
+            // 145 -> 270 us, 19968 x 6656 gate+up 227 -> 284, while Q4_K / Q5_K / Q6_K gained 15-32%.  =2: Q8_0 too)
+            static const int two_env = [] { const char* v = getenv("STRATA_GLM_MVN_2ROW"); return v == nullptr ? 1 : std::atoi(v); }();
+            const bool two = two_env != 0 && nc >= 3 && (T == 12 || T == 14 || T == 13 || (T == 8 && two_env == 2));
+            static const int rows_w = [] { const char* v = getenv("STRATA_GLM_MVN_ROWS"); return v && std::atoi(v) == 4 ? 4 : 2; }();
+            // Q4_K with a pack scratch set (gf::mvn_pack_scratch - Muse-Glimmer's verify window): the activations packed
+            // a dot call, mvn_kernel_q4p - the same bits.  STRATA_GLM_MVN_PACK=0: off; =n: from n columns (default 2)
+            static const int pack_min = [] { const char* v = getenv("STRATA_GLM_MVN_PACK"); return v == nullptr ? 2 : std::atoi(v); }();
+            // STRATA_GLM_MVN_PACK_ROWS=2|4: the rows a warp (default: by the columns); STRATA_GLM_MVN_PACK_HDR=0: three loads
+            static const int pack_rows = [] { const char* v = getenv("STRATA_GLM_MVN_PACK_ROWS"); const int r = v ? std::atoi(v) : 0; return r == 4 || r == 2 ? r : 0; }();
+            static const bool pack_hdr = [] { const char* v = getenv("STRATA_GLM_MVN_PACK_HDR"); return v == nullptr || std::atoi(v) != 0; }();
+            if (T == 12 && pack_min > 0 && nc >= pack_min && nc <= 8) {
+                auto* scr = (uint8_t*) g_mvn_pack.load(std::memory_order_relaxed);
+                const size_t cap = g_mvn_pack_bytes.load(std::memory_order_relaxed);
+                MvBatch pb = b;
+                size_t used = 0;
+                bool fit = scr != nullptr;
+                for (int q = 0; q < m && fit; ++q) {
+                    int same = -1;
+                    for (int q2 = 0; q2 < q && same < 0; ++q2)
+                        if (b.j[q2].xq == b.j[q].xq && b.j[q2].n_in == b.j[q].n_in && b.j[q2].xs == b.j[q].xs) same = q2;
+                    if (same >= 0) { pb.j[q].xq = pb.j[same].xq; continue; }
+                    const size_t bytes = (size_t) ((b.j[q].n_in / 16 + 31) / 32) * nc * kQ4pChunk;
+                    if (b.j[q].n_in % 256 != 0 || used + bytes > cap) { fit = false; break; }
+                    pb.j[q].xq = scr + used;
+                    used += bytes;
+                }
+                if (fit) {
+                    for (int q = 0; q < m; ++q) {
+                        bool first = true;
+                        for (int q2 = 0; q2 < q; ++q2) first = first && pb.j[q2].xq != pb.j[q].xq;
+                        if (!first) continue;
+                        const int nk = b.j[q].n_in / 16, cells = nk * nc;
+                        q4p_pack_kernel<<<(cells + 255) / 256, 256, 0, s>>>(
+                            (const block_q8_1*) b.j[q].xq, b.j[q].xs ? b.j[q].xs : b.j[q].n_in / 32, nk, nc, (uint8_t*) pb.j[q].xq);
+                    }
+                    bool hdr = pack_hdr;   // (the 16-byte header load: a block is 144 bytes, so the matrix on 16 is enough)
+                    for (int q = 0; q < m; ++q) hdr = hdr && ((uintptr_t) pb.j[q].w & 15) == 0;
+                    const int prows = pack_rows != 0 ? pack_rows : (nc >= 5 ? 4 : 2);
+                    const int rpb = prows * (MV_ROWS / split);
+                    int pacc = 0;
+                    for (int q = 0; q < m; ++q) {
+                        pacc += (pb.j[q].n_out + rpb - 1) / rpb;
+                        pb.blk_end[q] = pacc;
+                    }
+#define GF_Q4PR(SP, NC)                                                                  \
+                    { if (prows == 4) { if (hdr) mvn_kernel_q4p<SP, NC, 4, 1><<<pacc, 256, 0, s>>>(pb); else mvn_kernel_q4p<SP, NC, 4, 0><<<pacc, 256, 0, s>>>(pb); } \
+                      else { if (hdr) mvn_kernel_q4p<SP, NC, 2, 1><<<pacc, 256, 0, s>>>(pb); else mvn_kernel_q4p<SP, NC, 2, 0><<<pacc, 256, 0, s>>>(pb); } }
+#define GF_Q4P(SP)                                                                       \
+                    switch (nc) {                                                        \
+                        case 2: GF_Q4PR(SP, 2) break;                                    \
+                        case 3: GF_Q4PR(SP, 3) break;                                    \
+                        case 4: GF_Q4PR(SP, 4) break;                                    \
+                        case 5: GF_Q4PR(SP, 5) break;                                    \
+                        case 6: GF_Q4PR(SP, 6) break;                                    \
+                        case 7: GF_Q4PR(SP, 7) break;                                    \
+                        default: GF_Q4PR(SP, 8) break;                                   \
+                    }
+                    if (split == 4) { GF_Q4P(4) } else if (split == 2) { GF_Q4P(2) } else { GF_Q4P(1) }
+#undef GF_Q4P
+#undef GF_Q4PR
+                    continue;
+                }
+            }
+            if (split > 1 || two) {
+                const int rpb = (two ? rows_w : 1) * (MV_ROWS / split);
                 acc = 0;
                 for (int q = 0; q < m; ++q) {
                     acc += (b.j[q].n_out + rpb - 1) / rpb;
                     b.blk_end[q] = acc;
                 }
+            }
+            if (two) {
+#define GF_MVNR(TT, SP, NC)                                                              \
+                { if (rows_w == 4) mvn_kernel_t2<TT, SP, NC, 4><<<acc, 256, 0, s>>>(b);  \
+                  else mvn_kernel_t2<TT, SP, NC, 2><<<acc, 256, 0, s>>>(b); }
+#define GF_MVN2(TT, SP)                                                                  \
+                switch (nc) {                                                            \
+                    case 3: GF_MVNR(TT, SP, 3) break;                                    \
+                    case 4: GF_MVNR(TT, SP, 4) break;                                    \
+                    case 5: GF_MVNR(TT, SP, 5) break;                                    \
+                    case 6: GF_MVNR(TT, SP, 6) break;                                    \
+                    case 7: GF_MVNR(TT, SP, 7) break;                                    \
+                    default: GF_MVNR(TT, SP, 8) break;                                   \
+                }
+#define GF_MVN2T(TT) \
+                if (split == 4) { GF_MVN2(TT, 4) } else if (split == 2) { GF_MVN2(TT, 2) } else { GF_MVN2(TT, 1) }
+                switch (T) {
+                    case 14: GF_MVN2T(14) break;
+                    case 8: GF_MVN2T(8) break;
+                    case 12: GF_MVN2T(12) break;
+                    case 13: GF_MVN2T(13) break;
+                }
+#undef GF_MVN2T
+#undef GF_MVN2
+#undef GF_MVNR
+                continue;
             }
 #define GF_MVNS(TT, SP)                                                                  \
             switch (nc) {                                                                \
@@ -6556,7 +6932,7 @@ void gate_up_impl(int gu_type, const MoeDev& d, int k, int n_embd, int n_ff, flo
                                                                      n_ff_sh, sh_out, mc.ca, mc.xq_cs, mc.hq_cs,      \
                                                                      mc.shq_cs, mc.out_cs, cf); break;
         GLMF_GU(16) GLMF_GU(18) GLMF_GU(19) GLMF_GU(23) GLMF_GU(10) GLMF_GU(11) GLMF_GU(17) GLMF_GU(22) GLMF_GU(21) GLMF_GU(29)
-        GLMF_GU(12) GLMF_GU(13) GLMF_GU(14) GLMF_GU(39) GLMF_GU(20) GLMF_GU(7) GLMF_GU(6) GLMF_GU(8) GLMF_GU(42) GLMF_GU(40)
+        GLMF_GU(12) GLMF_GU(13) GLMF_GU(14) GLMF_GU(39) GLMF_GU(20) GLMF_GU(7) GLMF_GU(6) GLMF_GU(8) GLMF_GU(42) GLMF_GU(40) GLMF_GU(2)
 #undef GLMF_GU
         default: std::fprintf(stderr, "glm_fast moe_gate_up: type %d unsupported\n", gu_type); return;
     }
@@ -6741,7 +7117,7 @@ __global__ void __launch_bounds__(GU_WARPS * 32) xrows_gate_up_kernel(const uint
 #pragma unroll
         for (int t = 0; t < XT; ++t) xs[t] = xq + (size_t) row_tok[R0 + t0 + min(t, nt - 1)] * nblk;
         float acc[4][XT];
-        xrows_dot<TG>(rows, 2 * RPW, xs, nt, n_embd, lane, s_tab, acc);
+        xrows_dot<TG>(rows, relu2_lim(limit) ? RPW : 2 * RPW, xs, nt, n_embd, lane, s_tab, acc);   // (relu2: no up rows)
         if (lane == 0)
 #pragma unroll
             for (int j = 0; j < RPW; ++j)
@@ -6877,7 +7253,7 @@ void down_impl(int d_type, const MoeDev& d, int k, int n_embd, int n_ff, size_t 
         case T: pdl_launch(moe_down_kernel<T>, grid, 256, 0, s, d, k, n_embd, n_ff, down_off, H, sh_out, out, mc.ca, mc.hq_cs, \
                                                          mc.out_cs, cf); break;
         GLMF_DN(16) GLMF_DN(18) GLMF_DN(19) GLMF_DN(23) GLMF_DN(10) GLMF_DN(11) GLMF_DN(17) GLMF_DN(22) GLMF_DN(21) GLMF_DN(29)
-        GLMF_DN(12) GLMF_DN(13) GLMF_DN(14) GLMF_DN(39) GLMF_DN(20) GLMF_DN(7) GLMF_DN(6) GLMF_DN(8) GLMF_DN(42) GLMF_DN(40)
+        GLMF_DN(12) GLMF_DN(13) GLMF_DN(14) GLMF_DN(39) GLMF_DN(20) GLMF_DN(7) GLMF_DN(6) GLMF_DN(8) GLMF_DN(42) GLMF_DN(40) GLMF_DN(2)
 #undef GLMF_DN
         default: std::fprintf(stderr, "glm_fast moe_down: type %d unsupported\n", d_type); return;
     }
@@ -6927,6 +7303,14 @@ void rms_q8(float* h, const float* add, const float* w, float eps, int n, float*
     if (n <= 4096) rms_q8_kernel<4><<<1, 1024, 0, s>>>(h, add, w, eps, n, x, (block_q8_1*) xq);
     else rms_q8_kernel<8><<<1, 1024, 0, s>>>(h, add, w, eps, n, x, (block_q8_1*) xq);
     launch_check("rms_q8");
+}
+
+void rms_q8_post(float* h, int64_t hs, const float* add, int64_t as, const float* pw, float peps, const float* w, float eps,
+                 int n, float* x, int64_t xs, void* xq, int64_t qs, int rows, cudaStream_t s) {
+    if (rows < 1) return;
+    if (n <= 4096) rms_q8_kernel<4><<<rows, 1024, 0, s>>>(h, add, w, eps, n, x, (block_q8_1*) xq, hs, as, xs, qs, pw, peps);
+    else rms_q8_kernel<8><<<rows, 1024, 0, s>>>(h, add, w, eps, n, x, (block_q8_1*) xq, hs, as, xs, qs, pw, peps);
+    launch_check("rms_q8_post");
 }
 
 void rms_q8_rows(float* h, int64_t hs, const float* add, int64_t as, const float* w, float eps, int n, float* x,
@@ -7134,6 +7518,14 @@ bool argmax_cols(const float* x, int n, size_t ld, int T, int* out, float* mx, c
     argmax_mbc_kernel<<<dim3(kAmBlocks, (unsigned) T), 256, 0, s>>>(x, n, ld, out, mx, sc);
     launch_check("argmax_cols");
     return true;
+}
+
+// strata/kernels/module_warm.hpp: this file's module loaded now (CUDA's lazy loading: else at its first launch)
+void warm_module() {
+#if !defined(__HIPCC__)
+    cudaFuncAttributes a;
+    if (cudaFuncGetAttributes(&a, quantize_kernel) != cudaSuccess) cudaGetLastError();
+#endif
 }
 
 }  // namespace strata::kernels::glmf

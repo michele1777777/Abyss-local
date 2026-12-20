@@ -1,6 +1,6 @@
 # Optional DeepSeek V4.1 Decode expert helper
 
-This CUDA prototype uses a second GPU as an extra resident expert tier for Decode. The primary GPU keeps attention, Engram, the output head, and its existing Prefill implementation. Host copies of the helper's experts stay in the existing RAM tier; this does not reduce host memory requirements.
+This prototype (CUDA; HIP from this version, see "AMD (HIP)" below) uses a second GPU as an extra resident expert tier for Decode. The primary GPU keeps attention, Engram, the output head, and its existing Prefill implementation. Host copies of the helper's experts stay in the existing RAM tier; this does not reduce host memory requirements.
 
 It is off by default. With the variable absent or `STRATA_GLM_EXPERT_HELPER=0`, no helper is constructed and the original CPU-lane computation is used. The default path's numerical parity and helper performance must be checked against the same upstream base and workload.
 
@@ -20,7 +20,7 @@ STRATA_GLM_KDA_GRAPH=0 \
 
 `STRATA_GLM_EXPERT_HELPER` is the helper's index in the visible GPU list. Zero disables the feature; the helper must be a separate visible GPU. `STRATA_GLM_EXPERT_HELPER_GIB` is its expert-pool budget in GiB (default 13, accepted range 0.25–128). The helper also keeps 512 MiB free for its small buffers and runtime allocations. A budget that cannot fit disables the helper instead of failing the model load or request.
 
-Supported configurations are an unsplit DeepSeek V4.1 native pack, with a nonzero CPU-lane plan and no iGPU lane. Speculative decoding (the DSpark drafter, `--dspark`) uses it too: a verify window's helper-owned experts go to the helper as one call for all its columns while the CPU computes the rest (v1.3.94, #24). The feature is inactive with layer graphs. HIP keeps its existing path; AMD helper execution has not been implemented or tested in this prototype. Unsupported configurations print a diagnostic and retain the existing lane.
+Supported configurations are an unsplit DeepSeek V4.1 native pack, with a nonzero CPU-lane plan and no iGPU lane. Speculative decoding (the DSpark drafter, `--dspark`) uses it too: a verify window's helper-owned experts go to the helper as one call for all its columns while the CPU computes the rest (v1.3.94, #24). The feature is inactive with layer graphs. Unsupported configurations print a diagnostic and retain the existing lane.
 
 After Prefill, the helper selects RAM-resident experts not in primary VRAM, ranked by existing usage counts, with equal byte budgets per layer. It copies them once and retains selected slots between requests. The primary's experts have priority. Decode routes dispatch eligible remaining experts to the helper while the CPU computes the rest, then merge both contributions through the existing CPU answer. The usual residual processing, including the runtime refusal-direction edit when enabled, remains downstream of that merged answer.
 
@@ -28,7 +28,83 @@ After Prefill, the helper selects RAM-resident experts not in primary VRAM, rank
 
 `STRATA_GLM_EXPERT_HELPER_RESYNC=N` (v1.3.97, #24; default 0 = off) does the catching-up between requests instead: after a helper decode, once the request's `DONE` is out, up to N of the hottest RAM-held experts are promoted into VRAM (each layer's spares, refilled by demoting its coldest residents, while a RAM-held expert's aged count is at least 2 x the coldest resident's + 4). Decode keeps the helper's full gain; the next prompt starts with a VRAM tier that has followed the conversation. `PROMOTE` traded Decode for Prefill in #24 (PROMOTE=2: Prefill +7%, Decode -10%; helper on / PROMOTE=0 kept the shortest request time). The resync prints `expert helper resync: <n> promotions in <ms>` (one RTX 5090 at Gen4 x4: 50-210 promotions in 0.2-0.7 s). From v1.3.99 it stops as soon as the next request arrives (`(stopped: the next request)` in the log); from v1.3.102 it lands one copy at a time and checks before each, so the request waits for about two expert copies (~1 ms at Gen5 x8, 3.5-5 ms at Gen4 x4; the log's `longest gap between next-request checks` is that bound), so it only uses the idle time between requests: back-to-back requests pay ~nothing, and with seconds between turns (a person typing) it runs until every layer is in step. In #24 a budget of 96/192 was too small to bring the Prefill back (+0-1.4%, PROMOTE=2 moved ~4,400 experts per 2K-token answer) and its wait cost 33-106 ms a request; so try a large budget, e.g. 8192, with pauses between requests.
 
+### When the CPU lane is cheaper (v1.3.280, #77)
+
+The helper only pays where a route's RAM-tier experts are cheaper on the second card than on the lanes the engine already has. The CPU lane's split (`of 0..8 RAM-tier experts the CPU takes ...` in the startup line) gives the host k of a route's f RAM-tier experts and pulls the other f - k over PCIe; the route waits for the slower of the two. The helper takes the PCIe side's experts it holds, so it saves time only where the PCIe side was the slower one. On a box whose CPU does an expert much faster than the link, the split already gives the CPU most of a route (#77: an EPYC with 8-channel DDR4, `an expert 0.136 ms on the CPU vs 0.381 ms over PCIe`, the CPU taking up to 6 of 8) and the helper has little to take.
+
+After its first placement the engine prices the helper once, from what it already knows: the CPU lane's start-up timings and split, the helper's own round trip (timed on its placed experts: a route of 1 and of several experts), the share of the RAM-tier experts' route counts it holds, and the VRAM hit rate. From v1.3.281 the CPU lane (4 of a layer's RAM-held experts a call), the link (zero copy, the decode's way) and the helper's round trip are timed again in 5 passes and the medians used; the line prints each one's spread across the passes (#77: one start-up timing of the link moved 0.282 -> 0.315 ms between two boots of one box, and with it the price, -1.4% against -6.3%). Averaged over how many of a route's experts are in RAM, it compares the RAM-tier experts' time with and without the helper (src/core/glm_expert_helper_price.hpp). Only when the helper prices **clearly slower** - more than 2% slower (v1.3.280: when it did not save at least 2%, which declined a helper priced 1.4% faster on that box) - the engine prints
+
+```
+expert helper declined: the CPU lane is cheaper (a route's RAM-tier experts X ms with the CPU lane and PCIe, Y ms with the helper (+Z%); an expert ... ms on the CPU, ... ms over PCIe, the helper's round trip ... ms + ... an expert (send ...) - medians of 5 passes, spread CPU a% PCIe b% helper c%; it holds N% of the RAM-tier experts' routes, M% of a route's experts in RAM; the helper prices clearly slower, no trial); running without the helper (STRATA_GLM_EXPERT_HELPER_FORCE=1 keeps it)
+```
+
+frees the helper's pool and runs as without it, as `--layer-split auto` declines a slower split. Anything else - the helper priced faster, or about even - is not decided at start-up: the line is `expert helper priced: ... -> to the decode trial (...)`, and the trial below decides. `STRATA_GLM_EXPERT_HELPER_FORCE=1` keeps the helper whatever the price and **skips the trial too** (to measure it by hand); the line then ends `-> kept (STRATA_GLM_EXPERT_HELPER_FORCE=1: no trial)`. With `FORCE=1` and `STRATA_GLM_EXPERT_HELPER_TRIAL` set (`=1`: the default window) the trial runs anyway and decides.
+
+The price is an estimate, and conservative: it assumes the helper takes every PCIe-side expert it holds, and declines only a clear loss on paper - the helper's round trip or the lane thread's time to send a call slower than what it saves. A helper that saves nothing on paper (the CPU lane takes every RAM-tier expert - the lean, #23 - or the helper holds few of the experts that go over PCIe) goes to the trial, which declines it there. It does not see what only the decode shows: the CPU lane slowing under load, a decode bound by attention or the drafter, the VRAM tier that stops following the conversation while the helper is on (see `PROMOTE` / `RESYNC` above). #77's two boxes had about the same start-up timings (0.136 / 0.381 ms and 0.155 / 0.342 ms, the same split) and the helper gained +10% Decode on one and nothing on the other; the price keeps it on both.
+
+So a helper the price does not decline is **tried in the decode itself** (v1.3.280): the first decode steps run in windows of 16 steps, the helper on and off in turn (a warm-up window on, then on off off on on off off on - 144 steps; a request too short for it goes on in the next one). Each window's median step time goes to its side, and at the end the engine prints
+
+```
+expert helper trial: on X tok/s, off Y tok/s (a decode step's median: ... / ... ms, 4 + 4 windows of 16) -> kept | declined (the CPU lane is cheaper): ...
+```
+
+The helper stays only when it is at least 3% faster in steps a second. Declined, it stops routing at once and its pool is freed at the end of that request (after the routes drain), and the engine runs as without it. With speculative decoding a step is one verify window, so the rates are steps rather than tokens a second; the comparison holds the same. `STRATA_GLM_EXPERT_HELPER_TRIAL=0` skips the trial (the helper stays on unless the price declined it), `=N` sets the steps a window (at least 4; `=1`: the default 16); `STRATA_GLM_EXPERT_HELPER_FORCE=1` skips both unless `STRATA_GLM_EXPERT_HELPER_TRIAL` is set too. The windows switch only between decode steps, where every route has drained; a step with the helper off runs exactly as without it. The trial times wall clock, so a busy disk or CPU during it moves the result - a decode that reads experts from SSD swings from step to step, and on such a box an A/B run over full requests is still the better measure.
+
 Allocation and placement happen after the prompt; their costs belong to the request's Decode/first-token latency. The helper has no peer-to-peer requirement: it transfers small activation and result vectors through host memory. Its pool can remain allocated while subsequent prompts run, but the Prefill kernels and routing never read its ownership table.
+
+## AMD (HIP)
+
+The helper is built into the HIP engine too. It has **not been run on two discrete Radeons yet**: on the maintainers'
+box (one Radeon 8060S, gfx1151) the model-free check below passes bit for bit with the helper on the model's own GPU,
+and that is all. Treat it as a test build until someone with two cards reports.
+
+Nothing crosses from one GPU to the other: no peer-to-peer access, no cross-device event. A call's plan, weights and
+inputs go to the helper through pinned host memory in one copy, its answer comes back the same way, and the experts are
+uploaded from the RAM tier once.
+
+1. Build for both cards' architectures (two R9700: `gfx1201` alone is enough): `./abyss.sh --backend hip`, or
+   `-DCMAKE_HIP_ARCHITECTURES=gfx1201`. A helper card of an architecture the engine was not compiled for is refused
+   with a message and the CPU lane stays.
+2. The model-free check, before any model is loaded (about 1 GB of VRAM on each card, a few seconds):
+
+   ```sh
+   HIP_VISIBLE_DEVICES=0,1 LD_LIBRARY_PATH=/opt/rocm/lib build-hip/hip_expert_helper --bench
+   ```
+
+   It uploads synthetic DeepSeek V4.1-shaped experts to the helper, runs single routes, an 8-column verify window, a
+   call from another thread and a second placement, and compares every answer with the same kernels on GPU 0 (two
+   cards of one architecture: bit for bit). `--bench` prints the helper's round trip for a route of 8 experts.
+3. The config (`"backend": "hip"`), both cards listed, the layer split off:
+
+   ```json
+   "gpu": [0, 1],
+   "env": {
+     "STRATA_GLM_SPLIT": "0",
+     "STRATA_GLM_EXPERT_HELPER": "1",
+     "STRATA_GLM_EXPERT_HELPER_GIB": "28"
+   }
+   ```
+
+   `STRATA_GLM_SPLIT=0` keeps the model on the first card: the helper needs an unsplit model. (From v1.3.278 the server
+   passes `--layer-split 0` by itself when the env turns the helper on or sets `STRATA_GLM_SPLIT=0`, and its startup line
+   says `no layer split (the expert helper on GPU N)`; before, an env-only `STRATA_GLM_SPLIT=0` lost to the server's own
+   `--layer-split auto` - put `--layer-split 0` in `"args"` there, #77.) The helper needs the CPU lane and no iGPU lane - a discrete-only box
+   such as an EPYC or Threadripper has none. `_GIB`: what is free on the helper card minus about 1 GiB (the helper
+   keeps 512 MiB for itself; the engine's line `expert helper: HIP1 ... of ... GB free` shows what there is).
+4. In the engine's log: `expert helper: HIP1 <card> (gfx1201), ...`, then after the first prompt `expert helper
+   prepared: GPU1 pool ... resident <n> ...`, and after each answer `expert helper request_end: ... calls ... experts
+   ... fallbacks 0`. `expert helper disabled: <reason>` or `...; using the CPU lane` means it is off and the engine
+   runs as without it.
+5. One short run with `STRATA_GLM_EXPERT_HELPER_CHECK=1` (slow): every verify window the helper served is computed on
+   the CPU too; the `expert helper check:` lines should show the helper's distance to the exact result at the CPU
+   lane's level.
+
+`STRATA_GLM_EXPERT_HELPER_SPIN=1` (HIP only, off by default, not measured on two cards): the lane's thread asks the
+helper's stream until the call is done (`hipStreamQuery`) instead of sleeping in `hipStreamSynchronize`. Worth an A/B
+if `wait_ms / calls` in the `request_end` line is well above the round trip `--bench` printed.
+
+Not covered on AMD: the fault-injection runner below (its preload library is CUDA's), Windows, a helper of another
+architecture than the model's card (the check compares those with a tolerance, a model has not run that way).
 
 ## Failure and request lifetime
 

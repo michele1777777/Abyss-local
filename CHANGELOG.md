@@ -7,6 +7,554 @@ only what changed and starts; the model is not downloaded again.
 Abyss numbers its own releases from v1.1.0 (zephel01/Abyss). v1.0.31 and older below are Project Maya's, which Abyss
 was copied from; DeepSeek V4 support (the `deepseek4` port) came on top of v1.0.31.
 
+## v1.3.285 - 2026-12-21
+
+**Muse-Glimmer-1.5-30B abliterated by orcarouter: `--model muse-glimmer-abl`.**
+- `./setup-deepseek.sh --model muse-glimmer-abl`: orcarouter/Muse-Glimmer-1.5-30B-abliterated-GGUF at commit
+  `0b33827` - `Mix-18G` (18.0 GB, the default) or `--quant Mix-12G` (12.0 GB), mixed builds in llama.cpp's own types
+  with an importance matrix (Mix-18G: Q4_K / Q5_K / Q6_K with IQ3_S in the first layers' attn_q and ffn_down;
+  Mix-12G: mostly IQ2_S / IQ3_XXS / IQ3_S, the embedding Q3_K). Its maker says long reasoning and math clearly degrade
+  in Mix-12G; setup says so when it is chosen. Every file is pinned with its size and SHA-256. Refusals removed by its
+  maker; what such a model writes is the user's responsibility.
+- The repo is gated: accept its terms on Hugging Face with the account of your token first (setup says so).
+  Apache-2.0; the repo also carries Meta's use policy (`USAGE_POLICY.md`, the same file as in Meta's repo), which
+  setup names.
+- Images with the repo's own `mmproj-Muse-Glimmer-1.5-30B-abliterated-Q8_0.gguf` (2.06 GB: unsloth's tensors, the
+  matrices in Q8_0; 2.9 GiB resident instead of 4.6). The repo's BF16 mmproj is unsloth's byte for byte (only the
+  header's name differs); the picture checks answer the same with either. `--dflash` sets up Meta's INT4 drafter, as
+  for the other edited files.
+- No engine change: every type in both files (IQ2_S, IQ3_XXS, IQ3_S, Q3_K, Q4_K, Q5_K, Q6_K) already runs on the
+  Muse-Glimmer path. Measured (RTX 5090, all in VRAM, as for v1.3.284):
+
+  | file | decode, Abyss / llama.cpp | prompt 2K | KL (token / prompt path) | same top token | `--dflash` |
+  | --- | ---: | ---: | ---: | ---: | ---: |
+  | Mix-18G | 74.4 / 78.2 | 3,913 / 3,928 | 0.00049 / 0.00048 | 98.7% | 109-140 |
+  | Mix-12G | 94.2 / 97.8 | 4,131 / 4,004 | 0.00056 / 0.00056 | 98.8% | 129-163 |
+
+  `--dflash` columns: 256 greedy tokens after a code / an explanation / a Japanese prompt (n-gram drafts alone:
+  76 / 79 / 74 and 97 / 100 / 94); the same tokens with and without the drafter. Decode is 4-5% behind llama.cpp.
+- Through the server (temperature 0): a Japanese answer, reasoning at effort low / high, a tool round trip, a JSON
+  schema and pictures pass on both files (Q8_0 mmproj; the BF16 one once on Mix-18G); setup run twice from a mirror
+  of the repo with `--dflash` sets up both and serves them.
+
+## v1.3.284 - 2026-12-20
+
+**Muse-Glimmer-1.5-30B from three more repos: Meta's own INT4 file and two with refusals edited out by their makers.**
+- `./setup-deepseek.sh --model muse-glimmer-meta`: Meta's own GGUF (meta-models/Muse-Glimmer-1.5-30B-GGUF at commit
+  `916bf4e`) - the INT4 weights of its quantization-aware training stored as Q4_K (15.7 GB), with the repo's own image
+  encoder (`mmproj-Muse-Glimmer-1.5-30B-INT4.gguf`, 1.66 GB, Q4_1 / Q8_0 matrices: `strata-vision` reads it as it is,
+  2.5 GiB resident instead of 4.6) and, with `--dflash`, its INT4 DFlash-2 drafter (1.88 GB). Apache-2.0; the repo
+  also carries Meta's use policy (`USAGE_POLICY.md`), which setup names.
+- `--model muse-glimmer-unc` (AtomicChat/Muse-Glimmer-1.5-30B-Uncensored-GGUF at `8ef2a4b`: Q4_K_M, 16.9 GB, or
+  `--quant IQ4_XS`, 15.2 GB) and `--model muse-glimmer-chips` (Kujirachan/Muse-Glimmer-1.5-30B-CHiPS-Abliterated-GGUF
+  at `db97750`: unsloth's UD-Q4_K_XL with 13 of 731 tensors rewritten, 15.7 GB). Images use unsloth's mmproj:
+  AtomicChat's is the same file byte for byte, and Kujirachan's repo has none. Every file is pinned to its commit
+  with its size and SHA-256. The edits are the makers'; what such a model writes is the user's responsibility.
+- The engine reads a DFlash-2 drafter whose conv projections and selector matrices are BF16 (Meta's INT4 drafter:
+  the rest Q4_K) - rounded to Q8_0 rows at load with the reference quantizer, what unsloth's Q8_0 drafter stores for
+  the same tensors. A drafter only proposes: the output stays the model's own (the same greedy tokens with and
+  without it on all four files). It was refused before ("a type the drafter's kernels do not serve").
+- `--dflash` on the three new keys sets up Meta's INT4 drafter. It was trained on the original weights; measured on
+  the edited ones it keeps most of its drafts. RTX 5090, 256 greedy tokens after a code / an explanation / a Japanese
+  prompt, tok/s with the n-gram drafts -> with the drafter: Meta's file 91 / 92 / 86 -> 200 / 164 / 139, Uncensored
+  Q4_K_M 82 / 84 / 85 -> 151 / 153 / 150, CHiPS 87 / 90 / 87 -> 173 / 173 / 107 (unsloth's Q8_0 drafter on the
+  same files: within 8% of these, and 1.1 GB larger).
+- The tokenizer reads a Muse-Glimmer GGUF that names its pre-tokenizer `llama4` (AtomicChat's files)
+  as `inkling2`, the name Meta's and unsloth's files carry for the same vocabulary, merges and token types:
+  the GPT-4o splits with `ignore_merges`. Before, the tokenizer refused such a file and no pack was made.
+- Measured (RTX 5090, all in VRAM; decode without drafts and a 2K prompt against llama-bench on the same file; KL
+  against llama.cpp on the same file over 4,599 positions, token path / prompt path):
+
+  | file | decode, Abyss / llama.cpp | prompt 2K | KL | same top token |
+  | --- | ---: | ---: | ---: | ---: |
+  | Meta INT4-Q4_K | 87.3 / 87.3 | 4,486 / 4,220 | 0.00037 / 0.00037 | 99.0% |
+  | Uncensored Q4_K_M | 78.8 / 81.7 | 4,247 / 3,998 | 0.00048 / 0.00047 | 98.8% |
+  | Uncensored IQ4_XS | 88.0 / 91.1 | 4,401 / 4,511 | 0.00049 / 0.00050 | 99.1% |
+  | CHiPS-Abliterated UD-Q4_K_XL | 87.0 / 87.1 | 4,464 / 4,208 | 0.00042 / 0.00042 | 98.9% |
+
+  AtomicChat's two files have one position of the 4,599 where the model's own output flips between two answers
+  (llama.cpp against itself at batch 512 instead of 2,048 moves there by a KL of 11-12 as well); the means above
+  leave that one position out - with it they are 0.0030 (Q4_K_M, the prompt path) and 0.0027 (IQ4_XS, both paths).
+  Decode on the Q4_K / Q6_K mix and on IQ4_XS is 2-4% behind llama.cpp.
+- Through the server (temperature 0): a Japanese answer, reasoning at effort low / high, a tool round trip, a JSON
+  schema and a picture pass on Meta's file (with its mmproj and drafter), both Uncensored files and CHiPS-Abliterated.
+- Fixed: `--model muse-glimmer --dflash` (and `--no-dflash`) stopped at the option check with "the DFlash 2 drafters
+  are Qwen3.8-Flash-Next's ..." since the drafter step came in (v1.3.282): the check let the flags through for Qwen's
+  keys only, so the drafter could not be set up from setup. It now takes them for every Muse-Glimmer key, and a
+  drafter file already in place (size and SHA-256 right) is not fetched again.
+- No change to the files set up before: Muse-Glimmer UD-Q4_K_XL (with and without unsloth's drafter),
+  NemoChonk-Nano and Cascade-3 give the same greedy tokens as v1.3.283 (`STRATA_DETERMINISTIC=1`).
+
+## v1.3.283 - 2026-12-20
+
+**A new architecture: `nemotron_h_moe` (NVIDIA Nemotron-Labs Cascade-3-30B-A3B) - text, on one GPU.**
+- The engine reads the model's GGUF (52 layers: 23 Mamba-2 mixers, 23 MoE layers of 128 experts with top-6 routing
+  and a shared expert, 6 attention layers without positions; the `tekken` tokenizer) through `tools/iq_pack.py`
+  and `--glm-pack`: the token path, the batched prompt path, the model's ChatML template with `<think>` (thinking on
+  by default, `enable_thinking: false` turns it off) and its `<tool_call><function=...>` calls through the server.
+  The prompt starts with the BOS as llama.cpp's does (the pack's `add_bos_token`).
+- Experts in Q4_0, IQ4_NL, MXFP4, Q5_0 and Q5_1 with the rest in Q8_0 (the routed experts are 1,856 wide, so only
+  the 32-value block types fit them), and the Mamba-2 projections in BF16 or Q8_0. With IQ4_NL or MXFP4 experts the
+  prompt path runs the down product on its own int8 GEMM as it does gate / up (a row of 14 chunks of 128 and a
+  half; MMQ took an MXFP4 matrix's activations to FP4 there; `STRATA_NH_OWN_TAIL=0`: MMQ as before). Q5_1 experts
+  have no int8 product on the prompt path - decoded to FP16, 710 / 2,530 / 6,880 tok/s at 512 / 2,048 / 8,192 tokens.
+- The token path multiplies the dense Q8_0 projections (Mamba-2 in / out, the attention's, the shared expert's) by
+  the float activations instead of their q8_1 rounding (`STRATA_NH_Q8F`, a bit a group; `0`: q8_1 as llama.cpp's).
+  This model's attention scores reach +-746, so a rounding before them moves the output: against an exact FP64
+  evaluation of the same file (IQ4_NL experts, 5,110 positions) the token path was at KL 0.0173 and is at 0.0051 -
+  the prompt path's 0.0053 - at the same decode speed.
+- Measured on our own conversion with IQ4_NL experts and an importance matrix (18.9 GB, all in the VRAM of an RTX
+  5090) against llama.cpp on the same file and GPU: prompts of 512 / 2,048 / 8,192 tokens at 6,340 / 14,830 / 18,660
+  tok/s (llama-bench: 14,390 / 14,090 / 13,520 - a short prompt is slower here: about 60 ms of a prompt do not
+  depend on its length), decode 348 tok/s over 128 tokens (342). On the community Q4_0 file of the same size:
+  6,010 / 14,100 / 18,450 (14,820 / 14,290 / 13,770), decode 358 (345).
+- KL against the BF16 model evaluated exactly, 5,110 positions: the IQ4_NL file 0.0270 on the token path and 0.0264
+  on the prompt path (the file's own loss: 0.0260; llama.cpp's GPU run of it: 0.0348), the community Q4_0 file
+  0.0501 / 0.0503 (0.0506; 0.0488), Q5_0 experts (22.6 GB) 0.0159 / 0.0160 (0.0158; 0.0259), MXFP4 experts
+  (18.0 GB) 0.0546 / 0.0539 (0.0534; 0.0611). Against llama.cpp's GPU logits of the same file the paths are at
+  0.016-0.021: its q8_1 rounding of the activations, not a difference in the weights' arithmetic.
+- Setup: `./setup-deepseek.sh --model cascade3` sets up our own GGUFs
+  ([zephel01/Nemotron-Labs-Cascade-3-30B-A3B-GGUF](https://huggingface.co/zephel01/Nemotron-Labs-Cascade-3-30B-A3B-GGUF),
+  pinned to commit `5ef65e7`, checked against the SHA-256): `IQ4_NL` (18.9 GB, the default), `--quant Q4_0` (18.9 GB)
+  or `--quant Q5_0` (22.6 GB) - the routed experts in that type with our importance matrix, the rest Q8_0 - the pack
+  and a config with a 65,536 context and NVIDIA's sampling (temperature 1.0, top_p 0.95); license OpenMDW-1.1. The
+  whole file has to be in one GPU's VRAM (about 21.8 GB with IQ4_NL / Q4_0 and a 64K context, 25.5 GB with Q5_0):
+  setup checks it in its first step and stops before any download on a smaller GPU, naming the file that fits; the
+  repo's Q8_0 file (33.6 GB) is not offered. With the VRAM held to 22 and 23.6 GB (a 24 GB card) every IQ4_NL expert
+  stays in VRAM; a long prompt pushes a few out for a while (decode 286-336 tok/s). Our Q4_0 file: prompts 5,947 /
+  14,105 / 18,221 tok/s, decode 354 (llama.cpp 14,855 / 14,277 / 13,751, 345), KL 0.0453 / 0.0449 (0.0485); Q5_0:
+  5,858 / 13,885 / 18,172, decode 339 (13,373 / 12,914 / 12,507, 334). Through the server: a Japanese answer, thinking
+  on and off, a tool round trip. [MANUAL](docs/MANUAL.md#nemotron-labs-cascade-3-30b-a3b-beta),
+  [MODELS](docs/MODELS.md#nemotron-labs-cascade-3-30b-a3b-beta).
+- Not there yet: the experts in RAM (the CPU lane) and a second GPU, conversation slots, and files whose experts are
+  Q8_0 (33.6 GB: the kernels exist; not measured). `response_format`'s schema is not written into this template's
+  prompt.
+- Other models are unchanged: with `STRATA_DETERMINISTIC=1` Muse-Glimmer UD-Q4_K_XL and NemoChonk-Nano Q4_K_M give the
+  same 128 greedy tokens as v1.3.282 on two prompts each.
+
+## v1.3.282 - 2026-12-20
+
+**NemoChonk-Nano: a 131,072-token context from setup, 262,144 with `--context`; MTP drafts no longer halve decode.**
+- NemoChonk-Nano (every `nemochonk-nano*` key): setup writes `--max-context 131072` (32,768 before), `--context` takes
+  up to 262,144 and a longer one is held to that (a config set up before keeps its 32,768 until `--rewrite-config`
+  writes it again). Nothing in the engine held the context back -
+  the DSA indexer, the batched prompt path and the KV on demand were there; 32,768 was the context the server had
+  been measured at. Measured through the server now (unsloth's UD-Q4_K_XL, RTX 5090 at PCIe Gen4 x4 + RAM tier 60 GB):
+  needles at 30K, 62K and 125K tokens are found (62K and 125K in English and in Japanese), and a picture followed by
+  70K tokens of text is read. A chat prompt of 8K / 32K / 125K tokens is read at 4,434-4,863 / 6,739-6,762 /
+  5,838-5,840 tok/s and answered at 125-136 / 123 / 107-108 tok/s (2 runs each); llama-server on the same file
+  (`-c 135168 -ncmoe 21`): 182 / 184 / 183 tok/s and 80 / 79 / 73 - the 125K prompt takes 21 s against 11 min 24 s.
+  Against llama.cpp at depth: KL 0.00121 over positions 16K-32K of a 32K text (the same top token at 98.7%), and
+  0.00134 over 128 positions at 125K-127K, from llama-server's top 1,000 log-probs (96.9%). With `--max-context 262144`
+  the server finds needles at 251K (English and Japanese; prompt 4,448-4,510 tok/s, a 251K prompt's answer at 92
+  tok/s). The engine by itself finds the 127K needle with the GPU held to 16 and to 12 GB (`STRATA_GLM_VRAM_GB`;
+  prompt 4,744 / 3,363 tok/s, decode 75 / 73).
+- No int8 KV cache for this model: its 8 attention layers keep one KV head of 256, so the FP16 KV is 8 KB a token -
+  1.0 GB at 128K, mapped as the conversation grows - and the indexer's keys take 0.27 GB (twice both at 256K).
+- Short prompts are answered as before: with `STRATA_DETERMINISTIC=1` the greedy tokens of four prompts (code, English,
+  Japanese, an 8K prompt) are the same as v1.3.280's, and a short prompt decodes as fast under the longer context
+  (`--max-context` 32768 / 131072 / 262144, 512 greedy tokens, median of 2: code 153.9 / 153.8 / 150.2 tok/s, English
+  150.1 / 150.8 / 148.9, Japanese 151.7 / 152.4 / 151.4).
+- NemoChonk-Nano's MTP drafts (`STRATA_NC_MTP=1`, opt-in) keep the CPU lane. The verify window ran every expert of
+  its columns on the GPU, so the RAM tier's came over PCIe - 12 fetches a token - while a single token's are computed
+  on the CPU: decode halved (code 159 -> 79 tok/s). A window's columns now queue their RAM-tier experts on the CPU
+  lane as a single token does (the columns' requests go out together and are answered together), and their waits and
+  fetches run in one launch for all columns. A window of 2 columns costs 9-10 ms against a token's 6.5.
+- The drafter rests while it loses: the gate DSpark and Qwen4's DFlash use measures 16 drafter steps, and where their
+  tokens a ms stay under the plain token's the drafter is skipped for 32 steps (twice as long after each loss in a row, to 512).
+  `STRATA_NC_MTP_GATE=0` turns it off.
+- unsloth's UD-Q4_K_XL, RTX 5090 (PCIe Gen4 x4) + RAM tier 60 GB, the lane on, greedy, median of 2 processes, off ->
+  1 draft (v1.3.280's 1 draft): 128 tokens code 159.5 -> 178.9 tok/s (78.8), prose 156.9 -> 159.4 (54.6), Japanese
+  159.1 -> 181.6 (57.5); 512 tokens code 152.2 -> 156.9 (69.9), prose 150.9 -> 150.3 (63.1), Japanese 152.9 -> 150.2
+  (73.3); 128 tokens after an 8K prompt 110.8 -> 109.1 (46.4). 2 drafts a step are no better (179.4 / 158.6 / 178.8
+  and 154.5 / 148.7 / 147.6). It stays opt-in: code and short answers gain 12-14%, long prose and Japanese do not,
+  and setup does not fetch unsloth's `mtp/` file. llama.cpp's MTP drafts for this model (`--spec-type draft-mtp`, the
+  same file and `mtp/` GGUF, `-ncmoe 21`) take its decode from 82-83 tok/s to 34-40.
+- Parity: with `STRATA_DETERMINISTIC=1` the greedy tokens of four prompts (code, English, Japanese at 256 tokens, an 8K
+  prompt at 128) are the same with MTP off, 1 draft and 2 drafts, and the same as v1.3.280's; a picture's answer is the
+  same as v1.3.280's. With the CPU lane on, an expert is computed on the CPU or on the GPU by where it lives at that
+  step, so a long greedy answer can part from the MTP-off one at a near-tie, as before.
+- `STRATA_GLM_PROF=1` shows a NemoChonk verify window's phases (`vn_*`).
+
+**Muse-Glimmer-1.5-30B: the DFlash-2 drafter is 10-17% faster, and setup can fetch it (`--dflash`).**
+- The verify window's Q4_K products read the activations packed a dot call (`mvn_kernel_q4p`, `glm_fast.cu`). A
+  profile of a DFlash-2 step (RTX 5090, UD-Q4_K_XL) put 18.4 of an 8-column window's 21.2 ms in the exact Q4_K GEMVs,
+  which were bound by their instructions, not by memory: each column of each 16-weight dot call cost 6 loads and ~26
+  operations. The window now packs its activations once a launch (the 4 ints and 2 scales a dot call reads, in the
+  order it reads them, and each half's `scale x byte sum` as one float - exact, 11 bits x 11 bits) and a row's sum is
+  the same operations in the same order with 2 loads and 15 operations a column: the same bits as the token path
+  (checked: the window's logits byte-identical to the unpacked kernel's and to the token path's at 3 / 5 / 7 columns
+  over 599 positions; `STRATA_GLM_MVN_CHECK=1` on a 128-token run: 7,264 columns, 0 differ). Four rows a warp from 5
+  columns, two below. A window's ms by columns 1..8: 11.9 13.0 13.9 15.0 16.7 18.5 20.5 22.5 -> 11.8 12.2 12.9 13.8
+  14.7 15.5 16.7 17.7. The n-gram drafts' windows use it too (Muse-Glimmer only; `STRATA_GLM_MVN_PACK=0`: the old
+  kernels).
+- The drafter's output head runs on the int8 path (MMQ) like its other products: the head has 202,048 rows, not a
+  multiple of 128, so it fell back to the exact GEMV (1.0 ms of a 3.75 ms draft). Now MMQ takes the first 201,984
+  rows and the GEMV the last 64: 3.23 ms a draft. The drafts are proposals; the window decides what is kept.
+- `./setup-deepseek.sh --model muse-glimmer --dflash` downloads the repo's `dflash/dflash-Muse-Glimmer-1.5-30B-Q8_0.gguf`
+  (2.96 GB, pinned to the GGUFs' commit with its size and SHA-256 from Hugging Face's file tree) and sets
+  `STRATA_MUSE_DFLASH` in the config; `--no-dflash` takes it out (the file stays). Still opt-in.
+- Measured (RTX 5090, UD-Q4_K_XL, greedy, tok/s, the median of 3 runs, which agreed within 0.5%; llama.cpp: `-md` the same drafter,
+  n-max 7, measured before this change). The token ids are the same in every mode and run, and the same as v1.3.280's:
+
+  | tokens | prompt | no drafts | n-gram | DFlash 2 before | DFlash 2 now | llama.cpp | llama.cpp DFlash |
+  | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+  | 128 | code | 87.0 | 94.4 | 162.9 | 185.9 | 83.5 | 215.3 |
+  | 128 | prose | 87.1 | 101.1 | 148.9 | 166.2 | 83.8 | 180.0 |
+  | 128 | Japanese | 87.1 | 86.7 | 118.4 | 130.7 | 85.7 | 167.5 |
+  | 512 | code | 85.3 | 89.2 | 178.5 | 208.8 | 84.8 | 259.6 |
+  | 512 | prose | 85.3 | 89.4 | 125.8 | 142.9 | 84.6 | 172.0 |
+  | 512 | Japanese | 85.3 | 87.1 | 102.4 | 114.2 | 84.6 | 103.5 |
+
+  llama.cpp's DFlash is still ahead on code and prose: its batch of 8 costs ~12.4 ms (the int8 MMQ products, another
+  sum order than its own single-token path - its greedy output with the drafter differs from its output without),
+  Abyss's exact window 17.7. Images: a picture request with the drafter beside the resident encoder (27.6 GiB of the
+  card in use) gives the same answers as without it.
+- `STRATA_Q4X_DFLASH_DUMP` also writes the drafts' confidences; `STRATA_Q35_DFLASH_NOVERIFY=1` (debug) drafts at every
+  position without verifying, for studying the step's policy offline.
+
+## v1.3.281 - 2026-12-20
+
+**The expert helper: the decode trial decides, the start-up price only stops a clear loss (#77).**
+- On v1.3.280 a two-R9700 box saw the start-up price flip between two boots: declined at -1.4% (the helper priced
+  1.4% faster, under the 2% it had to save), kept at -6.3% with `FORCE=1`, as the link's start-up timing moved from
+  0.282 to 0.315 ms - and the decode trial, the part that measures the real decode, never ran. Now the price declines
+  only when the helper prices clearly slower (more than 2%); anything else goes to the trial, and the line says so:
+  `expert helper priced: ... -> to the decode trial (...)`. Thanks to the reporter for the suggestion.
+- The price re-times its inputs over 5 passes at that moment - the CPU lane (4 of a layer's RAM-held experts a call),
+  the link (zero copy, the decode's path) and the helper's round trip - takes the medians, and prints their spread
+  (`medians of 5 passes, spread CPU a% PCIe b% helper c%`; each pass with `STRATA_GLM_CPU_CAL_VERBOSE=1`).
+- `STRATA_GLM_EXPERT_HELPER_FORCE=1` still skips both price and trial (the docs now say so plainly); with
+  `STRATA_GLM_EXPERT_HELPER_TRIAL` set as well (`=1`: the default window) the trial runs anyway and decides.
+- Checked on one RTX 5090, DeepSeek V4.1 1214, the helper on the model's own card (same-GPU test mode): a split set by
+  hand priced -12.4% goes to the trial, which measures on 5.01 / off 7.09 steps/s and declines it (the pool freed at
+  the request's end); this PC's own split (the CPU takes a route's experts) prices +0.0%, goes to the trial too, and
+  is declined there (on 10.42 / off 10.51). Pass spreads 0-5%. Without the helper the deterministic output is the
+  same as v1.3.280's (md5).
+
+## v1.3.280 - 2026-12-19
+
+**The expert helper is priced against the CPU lane (#77); Engram O_DIRECT: a fallback log, and the same reader for
+Hy4 (#82 follow-ups).**
+- The expert helper (`STRATA_GLM_EXPERT_HELPER`, DeepSeek V4.1) is priced against the CPU lane, then tried in the
+  decode (#77). Once after its first placement the engine prices it: the CPU lane's start-up timings and split, the
+  helper's own round trip (timed on its placed experts), the share of the RAM-tier experts' routes it holds and the
+  VRAM hit rate give a route's RAM-tier time with and without it. When the helper does not save at least 2% on paper
+  (the CPU lane already takes a route's RAM-tier experts, the helper holds few of the PCIe side's, or its round trip is
+  slow) the engine prints `expert helper declined: the CPU lane is cheaper (...)`, frees it and runs without it, as
+  `--layer-split auto` declines a slower split. The start-up numbers cannot see everything - #77's two boxes had about
+  the same ones, and the helper gained +10% on one and nothing on the other - so a helper the price keeps is then
+  tried during the first decode steps: windows of 16 steps with the helper on and off in turn (a warm-up, then on off
+  off on on off off on), each window's median step time, and the helper stays only when it is at least 3% faster:
+  `expert helper trial: on X tok/s, off Y tok/s (...) -> kept | declined (the CPU lane is cheaper)`. Declined, it stops
+  at once and its pool is freed at the end of that request. The windows switch only between decode steps, where the
+  routes have drained; a step with the helper off runs as without it. `STRATA_GLM_EXPERT_HELPER_TRIAL=0` skips the
+  trial (`=N`: steps a window), `STRATA_GLM_EXPERT_HELPER_FORCE=1` skips price and trial, to measure.
+  Checked on one RTX 5090 in the same-GPU test mode (DeepSeek V4.1 1214 IQ2_XXS, the helper on the model's own card,
+  which it can only slow down): this PC's own split (a route's 6 experts all on the CPU) is declined by the price
+  (+0.0%); a split set by hand that leaves half of them on PCIe is priced -12.4% and kept, then the trial measures it
+  on 5.47 vs off 8.08 steps/s and declines it, freeing the pool at the request's end; with FORCE=1 no trial, 2,585
+  experts served, 0 fallbacks. Without the helper the start-up split and the outputs are as before (deterministic
+  md5, and the 64-token greedy output with the CPU lane on). `STRATA_DETERMINISTIC=1` turns the CPU lane off, so the
+  helper is off in that mode (its output equals the same run without it). `tests/expert_helper_price_test.cpp`
+  checks the price and the trial's decision on synthetic numbers.
+- Engram rows with O_DIRECT (`STRATA_DS41_ENGRAM_DIRECT=1`, #82): a read that fails or comes back short still falls
+  back to the buffered pread, and now says so - once a process
+  (`deepseek41: Engram table <k>: an O_DIRECT read at byte <n> failed (<errno or short count>) - falling back to the
+  buffered read`) - and the `deepseek41 Engram` stats line counts them (`O_DIRECT, <n> reads fell back to
+  buffered`), so "on but no faster" can be told from "on and falling back". DeepSeek V4.1 1214, deterministic, 64
+  greedy tokens: off / on / on with every O_DIRECT read failing or short (forced) give the same md5 as v1.3.279; no
+  fallback line when nothing fails.
+- Hy4's Engram table (96-byte rows at random from ~63 GB) can be read the same way: `STRATA_HY4_ENGRAM_DIRECT=1` (off
+  by default), the same reader (src/core/engram_direct.hpp), fallback, log line and count (in the `hy4 engram reads`
+  line). Hy4-Flash Maya-S IQ2_S, deterministic, 64 greedy tokens: off / on / on with every O_DIRECT read failing give
+  the same md5 as v1.3.279. Thanks to the #82 contributor for the suggestion.
+
+## v1.3.279 - 2026-12-19
+
+**Images on NemoChonk-Nano (every key, with unsloth's image encoder; NVIDIA, one GPU; setup asks, `--no-vision`
+skips).**
+- The encoder is `strata-vision` with unsloth's `mmproj-BF16.gguf` (3.38 GB, pinned to the commit of the GGUFs, size
+  and SHA-256 checked): a 30-block vision tower of width 2,048 with 2-D rotary positions, a 2x2 patch merger and a
+  two-layer projection (llama.cpp's `pixtral` projector, already in the pinned llama.cpp).
+  `tools/vision/nemochonkv_patch.py` adds the model's preprocessing as llama.cpp later wrote it: a picture whose
+  longer edge is above 1,540 pixels is scaled down to it, both edges go up to a multiple of 28 without a pad, and the
+  resize is OpenCV's bicubic. A picture is a row for every 28 x 28 pixels plus one `[IMG_BREAK]` row a grid row
+  (640 x 488: 431 rows; 1920 x 1464: 2,119), up to 2,116 image tokens by default (llama.cpp's default cap;
+  `"max_tokens": 3025` in the config's `vision` is the model's own limit). The encoder reads the vocabulary from the
+  pack's `vision-vocab.gguf`, starts when a picture arrives and runs in GPU memory the engine lends it from its expert
+  pool (RTX 5090: 4.9 GB measured, 5.8 GB lent, while the pool's tail waits in the RAM tier).
+- The engine: a picture is one `[IMG]` a row, then `[IMG_END]` (as llama.cpp's mtmd writes it). The rows stand in for
+  the embeddings as they are - not scaled, at the text's own positions, read causally like text - and go into each of
+  the three residual streams, on the token path and on the prompt path, with the RAM tier and the CPU lane as for
+  text. Text-only requests run the same code as before (a 583-position log-softmax dump and a greedy continuation
+  with `STRATA_DETERMINISTIC=1`: the same bits).
+- Checked against llama.cpp (a current build, the same UD-Q4_K_XL and mmproj, RTX 5090, RAM tier 60 GB, the CPU lane
+  on). Encoder, on PNG pictures: the median row cosine is 0.99998 on every picture; row mean 0.9993-0.9994 on the
+  photo and the big scan, 0.995-0.998 on the newspaper page, where a handful of rows move with the arithmetic alone
+  (llama.cpp's own encoder with flash attention on against off: 0.993-0.999, the same rows); the `[IMG_BREAK]` rows
+  are equal. Engine, with the same image rows: KL to llama-server's top-20 log-probs over its greedy continuations
+  (reasoning included) 0.0005-0.0014 on six prompts - the newspaper, the photo, English and Japanese, two pictures
+  in one message, a 2,119-row scan (a 2,157-token prompt: the indexer on) - on the token path and through the prompt
+  path, the same top token at 482 of 488 positions on each (text alone against llama.cpp: KL 0.0013). With
+  strata-vision's own rows: KL 0.0005-0.0037, the same top token at 479 of 488.
+- Through the server (temperature 0, the lowest reasoning effort): the newspaper's headline word for word, the paper
+  and the date (OpenAI and Anthropic API), the photo in English and in Japanese, the big scan's three sub-headlines
+  word for word, two pictures in one message; the prompts' token counts equal llama-server's. A second turn continues
+  from the conversation's saved state; the same prompt with another picture does not.
+- Every NemoChonk-Nano key (`nemochonk-nano`, `-unc`, `-ggml`, `-lms`, `-ud`) gets unsloth's mmproj: the tower is the
+  base model's and the text quantizers do not touch it (ggml-org's and lmstudio-community's repos carry mmproj files
+  of their own, not used; AtomicChat's carry none). Checked through the server on the seven other files (AtomicChat's
+  IQ2_XXS and Q4_K_M, plain and Uncensored, with Mistral's chat template as setup installs it; ggml-org's IQ2_M and
+  MXFP4; lmstudio-community's MXFP4_MOE): the headline, the paper and the date right on every one, the photo
+  described in English and in Japanese (the IQ2 files in less detail). lmstudio-community's MXFP4_MOE against
+  llama-server with that file and unsloth's mmproj, the headline prompt: KL 0.0003 on both paths (0.0006 with
+  strata-vision's own rows).
+
+**Images on Muse-Glimmer-1.5-30B (`--model muse-glimmer`, both quants; NVIDIA, one GPU; setup asks, `--no-vision`
+skips).**
+- The encoder is `strata-vision` with unsloth's `mmproj-Muse-Glimmer-1.5-30B-BF16.gguf` (3.85 GB, pinned to the commit
+  of the GGUFs, size and SHA-256 checked): a 50-block vision tower of width 1,536 with 2-D rotary positions and window
+  attention in three of every four blocks, a 2x2 pixel shuffle and a three-layer adapter into the model's 6,656. The
+  pinned llama.cpp has this tower as `muse-glimmer`; `tools/vision/musev_patch.py` lets it read the 1.5 file - the
+  projector name `muse-glimmer-1.5`, the patch embedding's two kernels (both applied to the picture and added) - and
+  sets the position grid's resampling and the default size (1,024 rows a picture) as llama.cpp later did. A picture
+  is one row per 28 x 28 pixels after a Lanczos resize, up to 1,024 rows (`"max_tokens"` in the config's `vision`
+  raises it, up to 4,096). The encoder reads the vocabulary from the pack's `vision-vocab.gguf`.
+- Where the encoder runs. Muse-Glimmer is dense - there is no expert cache to lend an encoder - so setup decides: on a
+  GPU that holds the file, the encoder and the 64K context together (a 32 GB card with UD-Q4_K_XL: 4.6 GB beside the
+  model's 19.9 GB) the encoder stays loaded on the GPU (0.05-0.3 s a picture); otherwise - a 24 GB card, or Q8_0 on a
+  32 GB card - it runs on the CPU (4-6 s for 250-370 rows, 17 s for 972 on a 16-core CPU, once a picture) and the text
+  runs as fast as without images. Measured on an RTX 5090 with the encoder resident where it does not fit: 2.1 GB of
+  the FFN in RAM and 61 tok/s instead of 95 (UD-Q4_K_XL, the card held to 24 GB), 2.8 GB and 41 instead of 56 (Q8_0).
+  The DFlash-2 drafter (`STRATA_MUSE_DFLASH`) fits beside UD-Q4_K_XL and the resident encoder on a 32 GB card (27.9 GB
+  in use, the same answers); with Q8_0 on 32 GB it is dropped, as before.
+- The engine: a picture is `<|image_start|>`, one row a `<|patch|>`, `<|image_end|>` (the template writes a lone
+  `<|patch|>`; llama.cpp's mtmd writes the same sequence). The rows go through the embedding's norm like a token's row,
+  take the text's own positions and are read causally, so the token path, the prompt path and the verify window read
+  them as they read text; nothing in those paths changed. Text-only requests compute exactly as before (both quants:
+  a 583-position log-softmax dump through the token path and through the prompt path, and 96 greedy tokens with the
+  default drafts - the same bits as v1.3.278).
+- Checked against llama.cpp - with one caveat: no llama.cpp build at hand reads the projector name
+  `muse-glimmer-1.5`, so the reference read a copy of the mmproj with the name changed to `muse-glimmer` and the two
+  patch kernels summed into one (the older file's layout); with it llama-server reads the newspaper scan word for
+  word. Encoder, PNG pictures, row cosine against llama.cpp's (a current build): median 0.9999, mean 0.992-0.998, min
+  0.49-0.82 on five pictures - a few rows of this tower move with the arithmetic alone (llama.cpp's own encoder on the
+  GPU against its CPU run: mean 0.998, min 0.81-0.83; flash attention on against off: min 0.43-0.99), and on the CPU
+  the two builds agree to mean 0.9998 on the photo. Engine, with llama.cpp's image rows: KL to llama-server's top-20
+  log-probs over its greedy answers 0.0001-0.0006 on six prompts (the newspaper, the photo, English and Japanese, two
+  pictures, a 972-row scan), token path and prompt path, the same top token at 486 of 487 positions on either path -
+  the text-only figure for this file is 0.0004. With our encoder's rows 0.0005-0.0051; llama.cpp's own rows from a
+  second run (flash attention off) score 0.0016-0.0037.
+- Through the server (temperature 0, effort low): the newspaper's headline word for word, the paper and the date
+  (PNG and JPEG, OpenAI and Anthropic API), the photo in English and in Japanese, two pictures in one message; the
+  prompts' token counts equal llama-server's. A second turn continues from the saved state (408 of 464 prompt tokens
+  reused); the same question with the picture upside down does not, and is answered as an upside-down photo.
+
+## v1.3.278 - 2026-12-19
+
+**Images on Gemma 4 26B-A4B (`--model gemma4`; NVIDIA, one GPU; setup asks, `--no-vision` skips).**
+- The encoder is `strata-vision` with unsloth's `mmproj-BF16.gguf` (1.19 GB, pinned to the commit of the GGUFs, size
+  and SHA-256 checked). The pinned llama.cpp already has the `gemma4v` projector; `tools/vision/gemma4v_patch.py` sets
+  three things as llama.cpp later did: the FFN activation (GELU - the pinned commit fell back to quick GELU), the
+  resize (no pad, as the HF processor) and 280 rows a picture by default (the HF `max_soft_tokens`; `"max_tokens"` in
+  the config's `vision` raises it, up to 1,120). The encoder reads the vocabulary from the model's own GGUF, starts
+  when a picture arrives and runs in GPU memory the engine lends it (RTX 5090: 2.2 GB at 280 rows, 2.8 GB at 1,120).
+- The engine: a picture is `<|image>`, one row a `<|image|>`, `<image|>` (no blank lines around them, as llama.cpp's
+  mtmd writes it). The rows are not scaled by sqrt(n_embd) and take the text's own positions. In the 25 sliding-window
+  layers an image's token also reads the later tokens of its own image (the model's `use_bidirectional_attention:
+  "vision"`; the 5 full layers stay causal), so an image's run of positions is read whole at its first one, a layer at
+  a time (`src/core/gemma4_fast_path.cu`). Text-only requests compute exactly as before (a 684-position log-softmax
+  dump and a greedy answer: the same bits).
+- Checked against llama.cpp (a current build, the same UD-Q4_K_XL and mmproj, RTX 5090). Encoder, pictures decoded the
+  same way (PNG), row cosine min / mean: the photo 0.9997 / 0.99995 (resized) and 0.9965 / 0.99985 (no resize), the
+  newspaper scan 0.942 / 0.9984 and 0.989 / 0.9997 - a few rows of the page of text move with the arithmetic alone
+  (llama.cpp's own encoder with flash attention on against off: 0.982 / 0.9993). Engine, with the same image rows:
+  KL to llama-server's top-20 log-probs over its greedy answers 0.000006-0.0045 (seven prompts: the newspaper, the
+  photo, English and Japanese, a picture after 1,850 tokens of text - past the window - and two pictures in one
+  message), the same top token at 199 of 203 positions. With the rows read causally instead the KL is 10-25 times
+  higher on the photo prompts.
+- Through the server (temperature 0, thinking off): the newspaper's headline word for word, the paper and the date
+  (OpenAI and Anthropic API), the photo in English and in Japanese; the prompts' token counts equal llama-server's. A
+  second turn continues from the conversation's saved state; the same prompt with another picture does not.
+- JPEG files are decoded by the pinned llama.cpp's stb_image; a current llama.cpp's decoder gives libjpeg's pixels.
+  The two differ by at most 3 levels a channel (mean 0.07), and that alone moves this encoder's rows: the photo as a
+  JPEG 0.939 / 0.9957 between the two builds, the newspaper 0.446 / 0.984 - the same as llama.cpp's own encoder moves
+  between the two decodes (0.939 / 0.9957, 0.435 / 0.981), and with stb_image's pixels given to both as a PNG they
+  agree again (photo 0.9996 / 0.99997). Through the server the JPEGs were read correctly.
+
+**Fixes.**
+- **#77** With several GPUs the server now passes `--layer-split 0` when the config's `env` turns the expert helper on
+  (`STRATA_GLM_EXPERT_HELPER`) or sets `STRATA_GLM_SPLIT=0` - an env-only `STRATA_GLM_SPLIT=0` used to lose to the
+  server's own `--layer-split auto` - and the startup line reports the split the engine really gets (`no layer split
+  (the expert helper on GPU N)` instead of `layer split across GPUs`).
+
+## v1.3.277 - 2026-12-19
+
+**Images on seven more models, with encoders Abyss already has (NVIDIA; setup asks, `--no-vision` skips).**
+- `qwen38-27b-cyber` (philbert440's BF16 mmproj) and `bonsai27b` (prism-ml's BF16 mmproj, unquantized): Qwen3.8-27B's
+  path - `strata-vision`, resident on the GPU where ~1.5 GB is spare. Both files hold the same tensors as unsloth's
+  Qwen3.8-27B mmproj. Ternary Bonsai's vocabulary is read from a copy of the GGUF's header (`<file>-vocab.gguf`, setup
+  writes it): llama.cpp does not know the PTQ1_0 / Q2_0 types and refuses the whole file.
+- `qwen38` (Qwen3.8-Flash-Next; unsloth's mmproj-BF16), `qwen35` (Qwen3.5-122B-A10B; unsloth's), `ornith35` and
+  `cyber-tiel-35b` (each repo's BF16 mmproj, the same tensors): Qwen4-35B-A3B's path - `abyss-vision` with
+  `"prep": "qwen3vl_merger"`, in GPU memory the engine lends from its expert cache. No engine change.
+- `inkling2mini-abl`: ggml-org's Inkling 2 Mini mmproj, as the other Inkling 2 Mini keys (its repo has none).
+- Each mmproj is pinned to a commit with its size and SHA-256. Encoders against llama.cpp's mtmd (a current build) on
+  the same mmproj and pictures (a newspaper scan / a photo, sides multiples of 32), whole-output cosine: the 27B models
+  0.99975 / 0.99998 (the same output for both: the same tensors), Ornith-35B 0.99927 / 0.99995, Qwen3.8-Flash-Next
+  0.99892 / 0.99994, Qwen3.5-122B 0.99825 / 0.99997. Against the float64 reference (`tools/vision/qwen4v_ref.py`)
+  `abyss-vision` is the closer of the two on the text picture (Ornith 0.99997, Flash-Next 0.99953, 122B 0.99989; mtmd
+  0.99934 / 0.99854 / 0.99831); photos 0.999995 or more.
+- Through the server (RTX 5090, temperature 0, thinking off) each model read the newspaper's headline word for word and
+  named the paper, and described the photo in English and in Japanese. Cyber-Tiel was not run (its text model is not on
+  the test PC); its mmproj holds Ornith-35B's tensors.
+
+**Images on DeepSeek V4.1, Hy4-flash and SenseNova-Loop-9B (NVIDIA, one GPU; setup asks, `--no-vision` skips).**
+- Every DeepSeek V4.1 key (`v41`, `v41-1214`, `-gsq`, `-ud`, `-abl`, `-atomic`, `-maya`): unsloth's mmproj-BF16 of the
+  checkpoint (0.97 GB, pinned; the 1214 tower is retrained - all 298 tensors differ from 1017's - so the 1214 keys take
+  1214's) with `strata-vision`, which now carries the `deepseek41v` projector on the pinned llama.cpp
+  (`tools/vision/dsv41v_patch.py`, ported from llama.cpp; the aligner's merge also runs on CUDA now). The encoder reads
+  the vocabulary from `<pack>/vision-vocab.gguf` (the tokenizer under an architecture the pinned llama.cpp knows), runs
+  on the GPU in memory the engine lends it (6.5 GB at 1,024 image tokens) and with full-precision attention
+  (`"no_flash_attn": true`: fp16 K / V moved a few rows of a page of text to cosine 0.63 on 1017's tower). Until now the
+  `vision` entry was written by hand.
+- The image rows' router bias (`exp_probs_b_vl`) needs nothing new: `tools/iq_pack.py` already writes it beside the
+  pack, and every V4.1 GGUF setup takes carries it (zephel01's, unsloth's, AtomicChat's, orcarouter's, peasantsmith's;
+  the same values in all, 1017 and 1214). A pack without it stays text only.
+- `hy4`: AngelSlim's BF16 mmproj (1.04 GB, pinned; the tower of the Maya mmproj files at full precision) with
+  `strata-vision`'s hy4v tower, the vocabulary under qwen2vl beside the pack. `sensenova-loop-9b`: sensenova's F16
+  mmproj (0.92 GB, pinned; guideboardlabs' repo has none) with `abyss-vision` as the Qwen3.5 models; the loop path
+  places the rows on their M-RoPE grid as it was. No engine change.
+- Encoders, row cosine min / mean: DeepSeek V4.1 (full-precision attention, as set up) against llama.cpp's mtmd (a
+  current build, also in full precision): 1214 0.99968 / 0.99999 (text) and 0.9985 / 0.99999 (photo), 1017 0.9993 /
+  0.99998 and 0.9983 / 0.99998. Hy4 against the float64 reference
+  (`tools/vision/hy4v_ref.py`) 0.9989 / 0.99997 and 0.9983 / 0.99998 (mtmd: 0.9805 / 0.99986). SenseNova against the
+  float64 reference (`qwen4v_ref.py`) 0.9982 / 0.99999 and 0.9991 / 0.99998.
+- Through the server (RTX 5090, temperature 0, thinking off) - DeepSeek V4.1 on zephel01's 1214 132G, unsloth's 1214
+  UD-IQ1_M, AtomicChat's 1214 Atomic-IQ2_XXS and zephel01's 1017 132G; Hy4 on peasantsmith's Maya-S (the 32G96G file
+  was not on the test PC: the same engine path and tower); SenseNova-Loop-9B Q4_K_M: each read the newspaper's headline
+  word for word and named the paper, and described the photo in English and in Japanese; the date (Anthropic API) right
+  on all but SenseNova (July 20 for July 21).
+
+**NemoChonk-Nano: the two other MXFP4 files measured.** lmstudio-community's MXFP4_MOE (`nemochonk-nano-lms`, Q8_0 dense +
+MXFP4 experts, 55.2 GB): KL against llama.cpp 0.0014 / 0.0011 (token / prompt path), decode 157-160 tok/s, prompts 8K /
+32K 3,171 / 5,670 tok/s - unsloth's UD-Q4_K_XL's numbers. ggml-org's MXFP4 (`nemochonk-nano-ggml --quant MXFP4`, BF16
+dense, 59.9 GB): KL 0.0005, same top-1 99.0%, decode 116-117 tok/s. Both pass the server checks; unsloth's UD-Q4_K_XL
+stays the recommended file.
+
+**DeepSeek V4.1: the Engram rows can be read with O_DIRECT (`STRATA_DS41_ENGRAM_DIRECT=1`, off by default; #82, from
+#80).** The 100+ GB tables then skip the page cache and no longer push out the dense tier's rows on a PC whose RAM is
+mostly the RAM tier: a 200K prompt 1,389 -> 1,694 tok/s (RX 9070 XT 16 GB, 62 GB RAM, the reporter's measurement), the
+same answers. A refused open or a failed read falls back to the buffered read.
+
+## v1.3.276 - 2026-12-19
+
+**Muse-Glimmer-1.5-30B in the setup (beta): `./setup-deepseek.sh --model muse-glimmer`.**
+- **Muse-Glimmer-1.5-30B** (Meta, GGUF arch `muse-glimmer`; beta, NVIDIA only, one GPU, text only; Apache-2.0): dense
+  28B, 52 layers - 39 with a 2,048-position sliding window and 13 with global attention. unsloth's UD-Q4_K_XL (15.7 GB,
+  the default) or `--quant Q8_0` (29.6 GB), pinned to a commit and checked against its SHA-256; the FFN rows that do not
+  fit the GPU go to RAM. RTX 5090, all in VRAM, Abyss / llama.cpp on the same file: UD-Q4_K_XL decode 87 / 85 tok/s,
+  prompts 2K / 8K / 32K 4,427 / 4,283 / 3,920 against 4,223 / 4,006 / 3,738; Q8_0 decode 53 / 53, prompts 4,229 /
+  4,053 / 3,812 against 4,104 / 3,918 / 3,665. KL against llama.cpp 0.00037 (UD-Q4_K_XL).
+- Drafts: the n-gram drafts are on. The repo's DFlash-2 drafter is opt-in (`STRATA_MUSE_DFLASH=<its GGUF>`, ~3.1 GB of
+  VRAM, dropped when the FFN would not fit beside it - Q8_0 on a 32 GB GPU): UD-Q4_K_XL 102-178 tok/s, the output the
+  same as without drafts.
+- Server: `reasoning_effort` low / medium / high / xhigh (default xhigh; thinking cannot be turned off); the model's
+  recipients `self` (reasoning), `commentary` and `user` (the answer); tool calls in its `atem` form. Not yet: images,
+  conversation slots.
+- The verify window's exact GEMVs (`glm_mvn`, every model with drafts on CUDA) compute two rows a warp at 3+ columns for
+  Q4_K / Q5_K / Q6_K: the same bits as before (all four types, 224 synthetic shapes, and Muse-Glimmer, Qwen3.8-Flash-Next
+  and DeepSeek V4.1 logits compared byte for byte), 10-32% faster at 3-7 columns on an RTX 5090. Q8_0 keeps one row a
+  warp: two were up to 86% slower there.
+
+## v1.3.275 - 2026-12-19
+
+**v1.3.274 with the Windows build fixed: its Windows prebuilt failed to compile (a POSIX-only seek in NemoChonk's
+parity aid, `fseeko`; `_fseeki64` on Windows now). Nothing else changed - the notes of v1.3.274 below apply.**
+
+## v1.3.274 - 2026-12-19
+
+**NemoChonk-Nano (Mistral 5 Nano) in the setup (beta): `./setup-deepseek.sh --model nemochonk-nano-ud`. The Decode
+expert helper on AMD (HIP, #77: not yet run on two Radeons, testers wanted), the CPU lane's one-token IQ2 / IQ3 rows on
+CPUs without AVX-512 (#79), any quant of a model's repo (`--quant list`), a Windows crash at load fixed (#81), the
+server names the chat template it loaded (#78), and the own dots' IQ4_NL / Q2_0 last-bit fix.**
+- **NemoChonk-Nano-95B-A7B-Preview** (Mistral 5 Nano, GGUF arch `nemochonk`; beta, NVIDIA only, one GPU, text only;
+  Mistral 5 Ecosystem Open-Weight License). The engine runs it with a batched prompt path (the gated delta product in
+  chunks, the DSA indexer, the lend shadow), the CPU lane on by default (the RAM tier's experts computed on the CPU
+  during decode; `STRATA_NC_CPU_LANE=0` turns it off) and a 32,768-token context (`--max-context 32768`, the setup's
+  default and most). MTP drafts are opt-in only and make decode slower with the CPU lane on (`STRATA_NC_MTP=1`; unsloth's `mtp/`
+  folder is read).
+- The recommended, measured file is unsloth's UD-Q4_K_XL (`--model nemochonk-nano-ud`, 53.4 GB, 2 shards: MXFP4
+  experts, the rest Q8_0). RTX 5090 at PCIe Gen4 x4 + 121 GB RAM, RAM tier 60 GB: decode 156-159 tok/s (llama.cpp on
+  the same file 90.9, `-ncmoe 19`); prompts 2K 1,292 tok/s, 8K 3,187, 32K 5,682, 64K 5,875 (llama.cpp pp2048 229); KL 0.00134 against llama.cpp on the same
+  file, the same top token at 98.0% (llama.cpp perplexity 11.7226); ~65 s to the server ready. Through the server:
+  Japanese, `reasoning_effort` low / high, a tool round trip, a JSON schema, and needles at 14K and 21.8K tokens in a
+  32K context pass; the engine's own needles pass at 64K.
+- The other files load but are not fully measured: AtomicChat's IQ2_XXS / Q4_K_M (`--model nemochonk-nano`) and
+  Uncensored (`nemochonk-nano-unc`), ggml-org's IQ2_M / MXFP4 (`nemochonk-nano-ggml`), lmstudio-community's MXFP4_MOE
+  (`nemochonk-nano-lms`). Each is pinned to a commit and checked against its SHA-256; AtomicChat's packs get Mistral's
+  chat template ([MANUAL](docs/MANUAL.md#nemochonk-nano-beta), [MODELS](docs/MODELS.md#nemochonk-nano-beta)).
+- **#78** The server prints the chat template file it loaded at startup (`[abyss] chat template: <path>`, with "(the
+  pack has none: the built-in fallback)" when it falls back to `serve/chat_template.jinja`). The manual's DeepSeek V4.1
+  section now says that V4.1 packs carry their own template (DeepSeek's, "Reasoning Effort" by default, thinking on),
+  and that with short thinking the 1214 finds fewer errors in review work than the 1017 (the weights, not the
+  quantization): use `--model v41` for review, or give the 1214 a larger `max_tokens` / `reasoning_effort` max.
+- **#77** The expert helper (`STRATA_GLM_EXPERT_HELPER`: a second GPU as a resident Decode-expert pool for DeepSeek
+  V4.1) runs in the HIP build; before, a HIP engine refused it as untested. It never needed peer access - everything
+  crosses through pinned host memory. On HIP a call's plan, weights and inputs go over in one pinned copy, the
+  placement synchronizes its uploads every GiB, and a helper card of an architecture the engine was not compiled for
+  is refused with a message (the CPU lane stays). `STRATA_GLM_EXPERT_HELPER_SPIN=1` (HIP, off by default, not
+  measured) waits with `hipStreamQuery` instead of sleeping in `hipStreamSynchronize`. CUDA: the same calls as before.
+- A check without a model: `build-hip/hip_expert_helper` (ctest `hip_expert_helper`; `--bench` times a route of 8
+  experts) uploads synthetic V4.1-shaped experts and compares the helper's answers with the same kernels on the
+  model's GPU, on two cards or one. **Not run on two discrete Radeons yet**: on a Radeon 8060S (gfx1151) it passes bit
+  for bit with the helper on the model's own GPU, and that is all we could test. The config and what to look for in the
+  log: [EXPERT_HELPER](docs/EXPERT_HELPER.md#amd-hip).
+- **#79** CPU lane without AVX-512 (Core Ultra, Core 12th-14th gen, Zen 2 / 3): the one-token IQ2_XXS, IQ2_XS, IQ2_S,
+  IQ3_XXS and IQ3_S rows of a decode step's CPU experts decode a 256-value block's signs and scales once, in vectors,
+  instead of rebuilding them from scalar registers for every 32 values; IQ2_XS and IQ2_S get a one-token kernel there
+  for the first time, and the two-token IQ2_XXS / IQ2_XS rows use the same decode. The results are bit-identical to
+  before on every ISA. Measured on a Zen 5 held to AVX2 + AVX-VNNI (`STRATA_FORCE_AVX2=1`; no Intel or Zen 2 / 3 CPU
+  was measured), DeepSeek V4.1 Flash UD-Q2_K_XL's layer mix, synthetic experts from DRAM: 8 threads 256 -> 229 us an
+  expert (-11%), 16 threads (memory-bound) 152 -> 145 (-5%). With AVX-512 the IQ2_S / IQ3_S one-token rows take it
+  too: 8 / 16 threads 218 -> 214 / 133 -> 130 us.
+- Setup: any quant of a model's Hugging Face repo, a trial on `--model v41-1214-ud` (unsloth's DeepSeek V4.1 Flash
+  1214). `--quant list` shows every quant at the pinned commit with its size, shards and verified / unverified; `--quant
+  <name>` takes any of them (sizes and SHA-256 from the repo at that commit, checked as for the pinned ones). Before any
+  download it reads the shards' GGUF headers (range requests, a few MB) and refuses a set with a tensor type the engine
+  cannot run (UD-Q8_K_XL: an FP8 Engram table; BF16: Engram rows past the engine's width). Unverified quants print a
+  warning: quality and speed unknown, reports welcome. `tools/hf_quants.py`.
+- **#81** Windows: the engine no longer crashes at startup with the dense Qwen3.8 models (Loyal 6GB and the other
+  qwen38-27b files) unless `STRATA_Q35D_RAM=0`: the shards' file mappings were released after the load on Windows for
+  every model, but the dense path still copies its FFN from them when it places the layers in VRAM / RAM. They are kept
+  now for the dense Qwen3.8 path and MemT (the same latent problem); Linux unchanged.
+- `native_lane_bench` (a tests build): the native rows on synthetic experts, no model file - `--st` / `--mt` timings
+  and `--hash`, the rows' bits, the same on every ISA (`STRATA_FORCE_AVX2=1` / `STRATA_NO_AVXVNNI=1` pick the ISA).
+- The own CPU dots (`own_dot`, the arithmetic of ggml-cpu's x86 dots): an IQ4_NL row with an odd number of 32-value
+  blocks and a Q2_0 row of more than one block could differ from ggml-cpu's result in the last bit (`own_dot_test`:
+  IQ4_NL n = 96, Q2_0 from n = 192). ggml-cpu's scalar steps there (`sumf += d * sumi`) are one FMA as GCC 15
+  compiles them; the own dots multiplied, then added. Both are fused now, in the portable and the AVX2 build. Rows
+  that go through these dots (Q2_0 rows on the split path, which has no dedicated Q2_0 kernel) can change in the last
+  bit; the pool's own Q2_0 kernels and the lane's Q8_1 rows are not touched.
+- Tests: `native_split_test` took ggml-cpu's dots as its reference without `ggml_cpu_init`, so ggml's fp16 table was
+  empty and its first comparison failed (the engine's rows were right; `STRATA_NO_OWN_AVX2=1` hid it);
+  `test_abyss_setup`'s kept-config test failed when run from a checkout that has a HIP build in it.
+
+## v1.3.273 - 2026-12-18
+
+**Hydra-1-Flash in the setup (beta): `./setup-deepseek.sh --model hydra`.**
+- [perplexity-ai/hydra-1-flash](https://huggingface.co/perplexity-ai/hydra-1-flash) (MIT) is Perplexity's multi-agent
+  RL fine-tune of GLM-5.3-Flash; it runs on the GLM path. The setup takes zephel01's
+  [Hydra-1-Flash-IQ2_XXS-32G96G](https://huggingface.co/zephel01/Hydra-1-Flash-IQ2_XXS-32G96G-GGUF) (96.5 GB), made from
+  Perplexity's FP8 release (GPTQ with our own calibration), with the same RAM tier and verify-window settings as
+  `--model glm`.
+- RTX 5090, RAM tier 60: 8K prompt 1,104 tok/s, decode 51.9 tok/s. KL against the FP8 0.381 (top-1 83.9%).
+- Thinking off, against our GLM-5.3-Flash 32G96G on the same PC: review items (ProcessBench / BIG-Bench Mistake, 100)
+  79% vs 77%, LegalBench (10 tasks x 20) 166 vs 165 of 200. As a plain chat model it is about the same as GLM-5.3;
+  its training is for web research with Perplexity's own harness (tools, several agents), which Abyss does not have.
+- [MODELS](docs/MODELS.md#hydra-1-flash-beta-v13273).
+
 ## v1.3.272 - 2026-12-18
 
 **Two more DeepSeek V4.1 1214 GGUFs in the setup, the 1017 / 1214 uncensoring files shipped (`--uncensor`), and a

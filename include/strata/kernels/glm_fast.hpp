@@ -19,6 +19,9 @@ namespace strata::kernels::glmf {
 
 constexpr int kTypeF32 = 0;
 constexpr int kTypeBF16 = 30;
+/// mv() only: Q8_0 rows (the GGUF's 34-byte blocks) against the FLOAT activations `xf` - the weights as stored, no
+/// q8_1 rounding of the input (nemotron_h's Mamba-2 projections).  n_in a multiple of 32, xf 16-byte aligned.
+constexpr int kTypeQ8F = 1008;
 
 /// y[r] = alpha * (W_r . x) + (bias ? bias[r] : 0) for r in [0, n_out).  Quantized types read
 /// `xq` (q8_1, n_in / 32 blocks); F32 / BF16 weights read `xf`.
@@ -63,6 +66,12 @@ bool mvn_supported(int type);
 /// window (STRATA_GLM_WINDOW), where the token path's bits are the reference.  Types mvn has no kernel for, and HIP:
 /// a mv() a column.
 bool mvn_mv(const MvJob* jobs, int n, int nc, cudaStream_t s);
+/// mvn_mv's Q4_K jobs with the activations packed a dot call (mvn_kernel_q4p: mv()'s bits, 2 loads and 15 operations a
+/// dot and column instead of 6 and ~26): the scratch the calls that follow may pack into - mvn_pack_bytes(n_in, nc)
+/// for each of a call's distinct activations - or nullptr: off.  One stream's calls
+/// at a time (the scratch is shared).  STRATA_GLM_MVN_PACK=0: never
+void mvn_pack_scratch(void* buf, size_t bytes);
+size_t mvn_pack_bytes(int n_in, int nc);
 /// Whether mv() serves this weight type.
 bool mv_supported(int type);
 /// Whether moe_gate_up() / moe_down() serve routed experts of this type.
@@ -486,6 +495,11 @@ void mtp_in(const float* emb, const float* h, const float* enorm, const float* h
             cudaStream_t s);
 /// h += add (add may be null), then x = rms(h) * w and its q8_1 (a plain pre-norm residual step).  n <= 4096.
 void rms_q8(float* h, const float* add, const float* w, float eps, int n, float* x, void* xq, cudaStream_t s);
+/// rms_q8_rows (row strides hs, as, xs floats and qs q8_1 blocks) with add first RMS-normed by pw (eps peps): h +=
+/// rms(add) * pw, x = rms(h) * w and its q8_1 - Muse-Glimmer's post norm and the next norm in one launch (add itself
+/// unchanged); the same bits for a row whatever `rows` is (the token path's row and a verify window's column)
+void rms_q8_post(float* h, int64_t hs, const float* add, int64_t as, const float* pw, float peps, const float* w, float eps,
+                 int n, float* x, int64_t xs, void* xq, int64_t qs, int rows, cudaStream_t s);
 /// rms_q8 over `rows` columns in one launch, each exactly rms_q8's: column r at h + r hs, add + r as, x + r xs (floats)
 /// and xq + r qs (q8_1 blocks)
 void rms_q8_rows(float* h, int64_t hs, const float* add, int64_t as, const float* w, float eps, int n, float* x,
