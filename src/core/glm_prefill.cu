@@ -4657,7 +4657,9 @@ bool Glm5Model::prefill_half(int64_t p0, int T, std::string& err, const int32_t*
         const auto& Ly = F->L[(size_t) il];
         const auto& P = F->lp[(size_t) il];
         const int nff = g.n_ff_exp;
-        if (Ly.exl3 || Ly.mixed() || Ly.nv_scale != nullptr || g.ink || !mmq_layer(Ly.gu_type, Ly.d_type) ||
+        // (local fork) nemochonk: a latent ReLU^2 MoE with no gate role - this check's SwiGLU gate/up layout and its
+        // host reference read past an expert's bytes (a SIGSEGV in dq_mxfp4 on the first batched prompt): not timed
+        if (Ly.exl3 || Ly.mixed() || Ly.nv_scale != nullptr || g.ink || g.nc || !mmq_layer(Ly.gu_type, Ly.d_type) ||
             (M.GUX == nullptr && 2 * nff > E))
             return false;
         const auto keep_mmq = [&](const char* why) {

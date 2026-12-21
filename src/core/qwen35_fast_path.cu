@@ -1136,8 +1136,16 @@ bool Glm5Model::q35_slot_supported(std::string& why) const {
         why = g_.hyv3 ? "hy_v3's slots take the FP16 KV cache only" : "laguna's window rings are not covered yet";
         return false;
     }
-    if (g_.nc) {   // (its hc streams are not in the snapshot)
-        why = "nemochonk's slots are not covered yet";
+    // (local fork) nemochonk: a position's state is the GDP layers' states and conv rows (the snapshot), the MQA
+    // layers' K / V rows and their DSA indexer key rows (nc_keys: q35_slot_runs).  The hc streams are the running
+    // token's (filled again from its embedding), not a position's state.  Its MTP block (STRATA_NC_MTP=1) keeps a
+    // pending hidden of its own: off the slots for now
+    if (g_.nc && mtp_il_ >= 0) {
+        why = "nemochonk's slots with its MTP block (STRATA_NC_MTP=1) are not covered";
+        return false;
+    }
+    if (g_.nh) {
+        why = "nemochonk-h's slots are not covered yet";
         return false;
     }
     if (g_.raon) {   // (its 4 mHC streams are not in the snapshot, and a kept prefix holds its prompt's effort alpha)
@@ -1164,8 +1172,10 @@ void Glm5Model::q35_slot_runs(int64_t n, std::vector<std::pair<void*, size_t>>& 
     const FastState* F = fast_;
     const Glm5Geometry& g = g_;
     const size_t KV = (size_t) g.attn_head_kv * g.head_dim;
-    const size_t rk = q35_kv_ != 0 ? (size_t) g.attn_head_kv * q35::kv_row_bytes(q35_kv_, false) : KV * 2;
-    const size_t rv = q35_kv_ != 0 ? (size_t) g.attn_head_kv * q35::kv_row_bytes(q35_kv_, true) : KV * 2;
+    // (local fork: nemochonk's MQA rows are FP16 whatever --kv says - nk::kv_store)
+    const bool kv8 = q35_kv_ != 0 && !g.nc;
+    const size_t rk = kv8 ? (size_t) g.attn_head_kv * q35::kv_row_bytes(q35_kv_, false) : KV * 2;
+    const size_t rv = kv8 ? (size_t) g.attn_head_kv * q35::kv_row_bytes(q35_kv_, true) : KV * 2;
     const size_t N = (size_t) n;
     if (g.ink) {   // (inkling: its own caches - every layer application's, the 48 slots)
         ink_slot_runs(n, out);
@@ -1181,6 +1191,8 @@ void Glm5Model::q35_slot_runs(int64_t n, std::vector<std::pair<void*, size_t>>& 
         if (Ly.vc == nullptr) continue;
         out.push_back({(void*) Ly.kc, N * rk});
         out.push_back({(void*) Ly.vc, N * rv});
+        if (g.nc && Ly.nc_keys != nullptr)   // (local fork: nemochonk's DSA indexer key rows, idx_key FP16 a position)
+            out.push_back({(void*) Ly.nc_keys, N * (size_t) g.idx_key * 2});
         if ((g.q4x || F->q27) && Ly.q4_pooled != nullptr && Ly.q4_dead != nullptr) {   // (Qwen3.8-27B QSA's too)
             const strata::kernels::QsaShapes sh = strata::kernels::qsa_real_shapes();
             const size_t ID = (size_t) sh.idx_dim;

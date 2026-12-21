@@ -3799,7 +3799,10 @@ def main() -> int:
     backend = a.backend or ("cuda" if gpu is not None else "hip" if S.amd_gpus() else None)
     if backend is None:
         S.fail("no NVIDIA or supported AMD GPU found", "Abyss runs on NVIDIA GPUs (CUDA), or AMD ones with --backend hip")
-    if model.get("nvidia_only") and backend != "cuda":
+    if model.get("nvidia_only") and backend != "cuda" and a.model in NEMOCHONK_KEYS:
+        # (local fork) NemoChonk-Nano on AMD: the HIP build compiles its path; set up as untested instead of refused
+        S.warn(f"{model['title']} has not been measured on AMD upstream (beta): set up on HIP as untested")
+    elif model.get("nvidia_only") and backend != "cuda":
         # (MemT's memory / Hy4's kernels build for HIP but have not run there: stopped before ROCm or the engine is touched)
         S.fail(model.get("nvidia_why") or
                f"{model['title']}'s native memory runs on NVIDIA GPUs only in this version (CUDA; on AMD it is untested)",
